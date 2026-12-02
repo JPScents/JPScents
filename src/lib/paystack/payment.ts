@@ -111,6 +111,7 @@ export async function initializePaystack(input: {
     amount: String(input.amountMinor),
     email: input.email,
     currency: "NGN",
+    channels: ["card", "bank"],
     callback_url: callback,
   });
   const data = record(result?.data);

@@ -29,7 +29,6 @@ beforeEach(() => {
   vi.stubGlobal("fetch", providerFetch);
   vi.stubEnv("PAYSTACK_TEST_SECRET_KEY", "sk_test_fixture");
   vi.stubEnv("PAYSTACK_LIVE_SECRET_KEY", "sk_live_fixture");
-  vi.stubEnv("PAYSTACK_TEST_CALLBACK_ORIGIN", "http://localhost:3000");
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -37,27 +36,35 @@ afterEach(() => {
 });
 
 describe("Paystack transport", () => {
-  it("initializes the saved gross NGN amount with all eligible methods and validates the returned link", async () => {
-    response({ reference, authorization_url: "https://checkout.paystack.com/synthetic" });
-    const input = {
-      mode: "TEST",
-      amountMinor: 120_000,
-      email: "buyer@example.test",
-      reference,
-    } as const;
-    await expect(initializePaystack(input)).resolves.toBe(
-      "https://checkout.paystack.com/synthetic",
-    );
-    expect(JSON.parse(providerFetch.mock.calls[0][1].body)).toEqual({
-      amount: "120000",
-      currency: "NGN",
-      email: input.email,
-      reference,
-      callback_url: "http://localhost:3000/checkout/confirm/return",
-    });
-    response({ reference, authorization_url: "https://example.test/synthetic" });
-    await expect(initializePaystack(input)).resolves.toBeNull();
-  });
+  it.each([
+    { mode: "TEST", origin: "http://localhost:3000" },
+    { mode: "LIVE", origin: "https://shop.example.test" },
+  ] as const)(
+    "initializes $mode with only Card and Pay with Bank at the saved amount",
+    async ({ mode, origin }) => {
+      vi.stubEnv(`PAYSTACK_${mode}_CALLBACK_ORIGIN`, origin);
+      response({ reference, authorization_url: "https://checkout.paystack.com/synthetic" });
+      const input = {
+        mode,
+        amountMinor: 120_000,
+        email: "buyer@example.test",
+        reference,
+      } as const;
+      await expect(initializePaystack(input)).resolves.toBe(
+        "https://checkout.paystack.com/synthetic",
+      );
+      expect(JSON.parse(providerFetch.mock.calls[0][1].body)).toEqual({
+        amount: "120000",
+        currency: "NGN",
+        email: input.email,
+        reference,
+        channels: ["card", "bank"],
+        callback_url: `${origin}/checkout/confirm/return`,
+      });
+      response({ reference, authorization_url: "https://example.test/synthetic" });
+      await expect(initializePaystack(input)).resolves.toBeNull();
+    },
+  );
 
   it.each([
     { domain: "live" },
