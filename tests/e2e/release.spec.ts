@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, request, test, type Page } from "@playwright/test";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createClient } from "@supabase/supabase-js";
 
@@ -168,7 +168,17 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
       route.request().headers()["next-action"]
     ) {
       lostResponse = true;
-      await route.fetch({ maxRedirects: 0 });
+      // The real server commits, but the isolated HTTP client keeps Set-Cookie out of the browser.
+      const upstream = await request.newContext();
+      try {
+        const submission = route.request();
+        await upstream.fetch(submission, {
+          headers: await submission.allHeaders(),
+          maxRedirects: 0,
+        });
+      } finally {
+        await upstream.dispose();
+      }
       await route.fulfill({ status: 503, body: "Synthetic interrupted response" });
       return;
     }

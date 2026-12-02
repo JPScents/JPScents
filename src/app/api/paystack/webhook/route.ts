@@ -43,6 +43,10 @@ export async function POST(request: Request) {
     return new Response(null, { status: 400 });
   }
   if (signal) {
+    if (!signal.refund && !signal.transactionId) {
+      console.error("[orders] charge notification missing a usable transaction ID");
+      return new Response(null, { status: 422 });
+    }
     try {
       await requestPaymentVerification(signal.reference, mode, signal.refund, signal.transactionId);
     } catch {

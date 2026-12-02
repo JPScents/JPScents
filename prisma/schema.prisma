@@ -277,6 +277,7 @@ model PaymentChargeSignal {
   attemptId             String         @db.Uuid
   providerTransactionId String
   recordedAt            DateTime       @default(now())
+  lastCheckedAt         DateTime?
   processedAt           DateTime?
   attempt               PaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
 

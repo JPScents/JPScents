@@ -97,6 +97,7 @@ CREATE TABLE "PaymentChargeSignal" (
   "attemptId" UUID NOT NULL REFERENCES "PaymentAttempt"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
   "providerTransactionId" TEXT NOT NULL,
   "recordedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "lastCheckedAt" TIMESTAMP(3),
   "processedAt" TIMESTAMP(3),
   PRIMARY KEY ("attemptId", "providerTransactionId")
 );

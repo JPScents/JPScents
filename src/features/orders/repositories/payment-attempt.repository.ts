@@ -151,10 +151,9 @@ export async function requestPaymentVerification(
       data: {
         verificationVersion: { increment: 1 },
         nextCheckAt: new Date(),
-        ...(refundRequested || !transactionId
-          ? { paymentUncertain: true, resumeBlocked: true }
+        ...(refundRequested
+          ? { paymentUncertain: true, resumeBlocked: true, refundCheckPending: true }
           : {}),
-        ...(refundRequested ? { refundCheckPending: true } : {}),
       },
     });
   });
@@ -207,11 +206,29 @@ export async function listDuePaymentReferences(now: Date, take: number) {
   });
 }
 
-export async function pendingChargeSignals(attemptId: string) {
-  return await prisma.paymentChargeSignal.findMany({
-    where: { attemptId, processedAt: null },
-    select: { providerTransactionId: true },
-    orderBy: { recordedAt: "asc" },
-    take: 3,
+export async function takeDueChargeSignals(attemptId: string) {
+  return await prisma.$transaction(async (tx) => {
+    const entries = await tx.paymentChargeSignal.findMany({
+      where: { attemptId, processedAt: null },
+      select: { providerTransactionId: true },
+      orderBy: [
+        { lastCheckedAt: { sort: "asc", nulls: "first" } },
+        { recordedAt: "asc" },
+        { providerTransactionId: "asc" },
+      ],
+      take: 3,
+    });
+    // Rotate unresolved entries so an unavailable response cannot starve later signed work.
+    if (entries.length) {
+      await tx.paymentChargeSignal.updateMany({
+        where: {
+          attemptId,
+          processedAt: null,
+          providerTransactionId: { in: entries.map((entry) => entry.providerTransactionId) },
+        },
+        data: { lastCheckedAt: new Date() },
+      });
+    }
+    return entries;
   });
 }

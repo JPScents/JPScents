@@ -42,6 +42,7 @@ import {
   claimVerification,
   publishCheckoutLink,
   requestPaymentVerification,
+  takeDueChargeSignals,
 } from "@/features/orders/repositories/payment-attempt.repository";
 import {
   recordPaymentVerification,
@@ -447,6 +448,23 @@ describe("PostgreSQL approved acceptance", () => {
     ).toBe(2);
     expect(await observer.paymentCapture.count({ where: { attemptId: attempt.id } })).toBe(2);
     expect(await updateOrderStatus(f.reference, "DELIVERED")).toHaveProperty("error");
+  });
+
+  it("checks new charge notices even while older signed items remain unavailable", async () => {
+    const f = await enroll();
+    const attempt = await expose(f);
+    for (const id of ["100", "200", "300", "400"]) {
+      await requestPaymentVerification(attempt.reference, "TEST", false, id);
+    }
+    const first = await takeDueChargeSignals(attempt.id);
+    expect(first.map((item) => item.providerTransactionId)).toEqual(["100", "200", "300"]);
+    const second = await takeDueChargeSignals(attempt.id);
+    expect(second[0].providerTransactionId).toBe("400");
+    expect(
+      await observer.paymentChargeSignal.count({
+        where: { attemptId: attempt.id, processedAt: null },
+      }),
+    ).toBe(4);
   });
 
   it("keeps a late signed refund due until resolved and retains a pending refund across an empty lookup", async () => {

@@ -71,3 +71,14 @@ it("checks legacy signatures only under explicitly selected legacy settings", as
   vi.stubEnv("PAYSTACK_TEST_WEBHOOK_SCHEME", "legacy");
   expect((await POST(legacy())).status).toBe(200);
 });
+
+it("declines a signed charge notice whose transaction cannot be queued exactly", async () => {
+  const invalid = raw.replace('"id": 123', '"id": null');
+  const logger = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect((await POST(event(invalid))).status).toBe(422);
+    expect(record).not.toHaveBeenCalled();
+  } finally {
+    logger.mockRestore();
+  }
+});

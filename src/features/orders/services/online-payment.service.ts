@@ -12,7 +12,7 @@ import {
   claimPaymentInitialization,
   claimVerification,
   listDuePaymentReferences,
-  pendingChargeSignals,
+  takeDueChargeSignals,
   publishCheckoutLink,
 } from "../repositories/payment-attempt.repository";
 import {
@@ -49,7 +49,7 @@ export async function recheckPayment(reference: string, force = false, includeRe
   if (!lease) {
     return null;
   }
-  const targets = await pendingChargeSignals(lease.id);
+  const targets = await takeDueChargeSignals(lease.id);
   let refunds: Awaited<ReturnType<typeof recordPaymentVerification>> = [];
   if (targets.length) {
     // Provider transaction IDs distinguish multiple signed captures of one reference.
