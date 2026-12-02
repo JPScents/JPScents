@@ -35,7 +35,7 @@ The two current module-level directives cover the remainder of each file for the
 
 ## Proposed exceptions awaiting approval
 
-None. Pending architecture work and existing debt are tracked in the [compliance baseline](COMPLIANCE_BASELINE.md#findings-register).
+None. The scope of EXC-001–003 is unchanged by ADR-0013 v5. Enrolled guest payments use the existing access, structure and evidence rules. Pending architecture work and existing debt are tracked in the [compliance baseline](COMPLIANCE_BASELINE.md#findings-register).
 
 ## Recording, review and supersession
 

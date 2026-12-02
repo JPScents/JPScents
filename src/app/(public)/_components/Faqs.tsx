@@ -12,13 +12,14 @@ const faqs = [
       "Each perfume page shows availability by size. An unavailable size cannot be added to your cart.",
   },
   {
-    question: "When will I receive payment details?",
+    question: "How do I pay for my order?",
     answer:
-      "Payment details are shared after your order is saved and you continue with your order reference on WhatsApp.",
+      "Review your full total at checkout and pay using an option Paystack offers. Your order status updates after we verify the payment. You can contact JPScents on WhatsApp for help.",
   },
   {
     question: "How is delivery arranged?",
-    answer: "Delivery timing and cost are confirmed with you after the order is placed.",
+    answer:
+      "Select your state at checkout to see the delivery fee. JPScents will follow up about delivery after payment is confirmed.",
   },
   {
     question: "How long does the fragrance last?",
@@ -40,8 +41,7 @@ export function Faqs() {
             </h2>
           </div>
           <p className="hidden w-[380px] text-sm leading-[23px] text-jp-text-secondary lg:block">
-            Availability is shown per perfume and size. Payment and delivery details are confirmed
-            after you place your order.
+            Check availability by size and review delivery charges before you pay.
           </p>
         </div>
         <Accordion type="single" collapsible className="mt-6 border-t lg:mt-11">

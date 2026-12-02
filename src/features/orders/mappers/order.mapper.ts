@@ -3,7 +3,18 @@ import type {
   PublicOrderRecord,
   OrderRowRecord,
 } from "../repositories/order.repository";
-import type { AdminOrder, AdminOrderRow, PublicOrder } from "../types";
+import type {
+  AdminOrder,
+  AdminOrderRow,
+  OnlineOrderStatus,
+  OnlinePaymentAdmin,
+  PublicOrder,
+} from "../types";
+import {
+  canDispatchOnlineOrder,
+  canRestartOnlineOrder,
+  hasOpenPaymentIssue,
+} from "../utils/payment-policy";
 
 type OrderImageUrls = ReadonlyMap<string, string | undefined>;
 
@@ -25,8 +36,49 @@ function toOrderItems(order: PublicOrderRecord, imageUrls: OrderImageUrls) {
   });
 }
 
-export function toPublicOrder(order: PublicOrderRecord, imageUrls: OrderImageUrls): PublicOrder {
+function toOnlineStatus(order: PublicOrderRecord, now: Date): OnlineOrderStatus | undefined {
+  const checkout = order.onlineCheckout;
+  if (!checkout) {
+    return undefined;
+  }
+  const issueOpen = hasOpenPaymentIssue(checkout.attempts);
+  const unresolved = checkout.attempts.some((attempt) => !attempt.closedAt) || issueOpen;
+  const needsStaff = unresolved && now >= checkout.followUpUntil;
+  let phase: OnlineOrderStatus["phase"] = "checking";
+  if (order.status === "CANCELLED") {
+    phase = checkout.fulfilmentHeldAt ? "cancelled" : "expired";
+  } else if (issueOpen || needsStaff) {
+    phase = "review";
+  } else if (order.status === "PAID" || order.status === "DELIVERED") {
+    phase = "paid";
+  }
+  const active = checkout.attempts.find((attempt) => attempt.retiredAt === null);
   return {
+    deliveryFeeMinor: checkout.deliveryFeeMinor,
+    totalMinor: checkout.totalMinor,
+    phase,
+    canResume:
+      phase === "checking" &&
+      now < checkout.paymentCutoff &&
+      Boolean(
+        active &&
+        !active.closedAt &&
+        !active.resumeBlocked &&
+        (active.publishedAt || now < checkout.initializeBy),
+      ),
+    canRestart: canRestartOnlineOrder(order),
+    needsStaff,
+  };
+}
+
+export function toPublicOrder(
+  order: PublicOrderRecord,
+  imageUrls: OrderImageUrls,
+  now = new Date(),
+): PublicOrder {
+  const online = toOnlineStatus(order, now);
+  return {
+    ...(online ? { online } : {}),
     reference: order.reference,
     subtotalMinor: order.subtotalMinor,
     status: order.status,
@@ -41,9 +93,46 @@ export function toPublicOrder(order: PublicOrderRecord, imageUrls: OrderImageUrl
   };
 }
 
+function toAdminPayment(order: AdminOrderRecord): OnlinePaymentAdmin | undefined {
+  const checkout = order.onlineCheckout;
+  if (!checkout) {
+    return undefined;
+  }
+  const captures = checkout.attempts.flatMap((attempt) => attempt.captures);
+  return {
+    canDispatch: canDispatchOnlineOrder(order),
+    held: Boolean(checkout.fulfilmentHeldAt),
+    issueOpen: hasOpenPaymentIssue(checkout.attempts),
+    canCancel:
+      order.status === "PAID" &&
+      Boolean(checkout.fulfilmentHeldAt) &&
+      captures.length > 0 &&
+      captures.every((capture) => capture.refundState === "PROCESSED") &&
+      !checkout.attempts.some(
+        (attempt) => attempt.paymentUncertain || attempt.chargeSignals.length > 0,
+      ),
+    attempts: checkout.attempts.map((attempt) => ({
+      reference: attempt.reference,
+      closed: Boolean(attempt.closedAt),
+      uncertain: attempt.paymentUncertain || attempt.chargeSignals.length > 0,
+      captures: attempt.captures.map((capture) => ({
+        transactionId: capture.providerTransactionId,
+        amountMinor: capture.amountMinor.toString(),
+        currency: capture.currency,
+        verifiedAt: capture.verifiedAt,
+        issue: capture.issue,
+        refundState: capture.refundState,
+        refundCheckedAt: capture.refundCheckedAt,
+      })),
+    })),
+  };
+}
+
 export function toAdminOrder(order: AdminOrderRecord, imageUrls: OrderImageUrls): AdminOrder {
   const legacy = order.customerNameSnapshot == null;
+  const payment = toAdminPayment(order);
   return {
+    ...(payment ? { payment } : {}),
     ...toPublicOrder(order, imageUrls),
     legacy,
     customerName: order.customerNameSnapshot ?? order.customer.name,
@@ -63,7 +152,17 @@ export function toAdminOrder(order: AdminOrderRecord, imageUrls: OrderImageUrls)
 }
 
 export function toAdminOrderRow(order: OrderRowRecord): AdminOrderRow {
+  const online = order.onlineCheckout;
   return {
+    ...(online
+      ? {
+          totalMinor: online.totalMinor,
+          paymentNeedsReview:
+            hasOpenPaymentIssue(online.attempts) ||
+            (online.followUpUntil <= new Date() &&
+              online.attempts.some((attempt) => !attempt.closedAt)),
+        }
+      : {}),
     reference: order.reference,
     customerName: order.customerNameSnapshot ?? order.customer.name,
     whatsappNumber: order.whatsappNumberSnapshot ?? order.customer.whatsappNumber,

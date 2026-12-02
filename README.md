@@ -1,8 +1,8 @@
 # JPScents
 
-JPScents is a responsive perfume-ordering application for [jpscents.shop](https://jpscents.shop). Customers can discover perfumes, choose a size, manage a cart, place a saved order, receive a human-readable reference, and continue on WhatsApp for manual payment and fulfilment. No online payment is taken in the current release.
+JPScents is a perfume-ordering application for [jpscents.shop](https://jpscents.shop). When online checkout is enabled, guests see state-based delivery charges and the full NGN total before paying on Paystack. The originating browser can recover private order status while JPScents verifies the charge. WhatsApp is available for support.
 
-The protected Admin manages customers, perfumes, variants, images, merchandising and orders. New orders begin as **Awaiting Payment** and may progress to **Paid**, **Delivered**, or **Cancelled**. Cancelling an order restores its deducted variant quantities exactly once.
+The protected Admin manages the catalogue, customers, delivery rates and orders. Enrolled orders require verified payment before fulfilment and use guarded inventory release on expiry or verified refunded cancellation. Existing manual orders retain their original amounts and controls.
 
 ## Technology
 
@@ -22,8 +22,8 @@ Public:
 - `/perfumes/[slug]` — perfume detail
 - `/help-me-choose` — deterministic scent recommendations
 - `/cart` — full cart
-- `/checkout` — customer and delivery details
-- `/checkout/confirm` — saved-order confirmation and WhatsApp handoff
+- `/checkout` — guest details, delivery quote and payment consent
+- `/checkout/confirm` — private saved order and payment status
 
 Admin:
 
@@ -31,7 +31,7 @@ Admin:
 - `/admin` — operational overview
 - `/admin/perfumes`, `/admin/perfumes/new`, `/admin/perfumes/[id]`
 - `/admin/customers`, `/admin/customers/new`, `/admin/customers/[id]`
-- `/admin/orders`, `/admin/orders/[reference]`
+- `/admin/orders`, `/admin/orders/[reference]`, `/admin/orders/delivery-rates`
 
 The application supports an empty production database. Public and Admin pages show deliberate empty states until real catalogue and order data exists.
 
@@ -68,7 +68,7 @@ npm run dev
 
 Fill `.env.local` with the local keys reported by Supabase before provisioning the Admin. Local sign-in emails are captured at `http://127.0.0.1:56324` rather than delivered externally.
 
-The normal setup creates a migrated but empty database. Demo products are always explicit:
+The local example selects the manual checkout flow. The disposable browser suite selects Paystack Test with a controlled transport. The normal setup creates a migrated but empty database. Demo products are always explicit:
 
 ```bash
 npm run setup:local:demo
@@ -93,6 +93,25 @@ Use `.env.example` for local development and `.env.production.example` for a pri
 | `JP_SCENTS_ADMIN_EMAIL`                | Primary trusted Admin email                                                | Yes                 |
 | `JP_SCENTS_SECONDARY_ADMIN_EMAIL`      | Optional temporary trusted Admin email                                     | When used           |
 | `JP_SCENTS_WHATSAPP_NUMBER`            | International digits-only business number                                  | Yes                 |
+
+### Online checkout settings
+
+Apply the forward migration before deploying code that reads the new tables. Configure Test and Live against separate databases, merchant keys, webhook secrets and approved callback origins. Keep each mode paused until the hosted evidence in [ADR-0013](docs/architecture/adr/0013-self-serve-guest-checkout.md) and the [verification contract](docs/engineering/VERIFICATION_CONTRACT.md#enrolled-online-checkout) is complete. A current browser on a secure origin serializes pre-checkout cookie establishment across tabs using Web Locks.
+
+| Setting                                                                | Purpose                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JP_CHECKOUT_MODE`                                                     | Select `test` or `live` in the intended environment. The explicit `manual` setting keeps the legacy storefront flow available for local compatibility checks. Missing or incomplete settings pause online enrolment.                                                                     |
+| `PAYSTACK_{TEST,LIVE}_SECRET_KEY`                                      | Server-only key for the bound merchant mode. Keep the relevant key available to reconcile attempts after pause.                                                                                                                                                                          |
+| `PAYSTACK_{TEST,LIVE}_CALLBACK_ORIGIN`                                 | Exact HTTPS origin of that environment. The app sends Paystack the `/checkout/confirm/return` URL. Loopback HTTP is accepted for local Test fixtures.                                                                                                                                    |
+| `PAYSTACK_{TEST,LIVE}_WEBHOOK_SCHEME`                                  | Set `timestamped` when Paystack sends the current `Paystack-Signature` header. Select `legacy` only for the verified deprecated scheme.                                                                                                                                                  |
+| `PAYSTACK_{TEST,LIVE}_WEBHOOK_SECRET`                                  | Server-only Paystack signing secret for the timestamped scheme. The optional corresponding `PREVIOUS_WEBHOOK_SECRET` supports key rotation.                                                                                                                                              |
+| `PAYSTACK_{TEST,LIVE}_MIN_AMOUNT_KOBO`, `MAX_AMOUNT_KOBO`              | Verified merchant amount limits, in whole kobo.                                                                                                                                                                                                                                          |
+| `PAYSTACK_{TEST,LIVE}_PAYABLE_SECONDS`, `GRACE_SECONDS`                | Proven latest payable duration from hosted initialization and subsequent verification grace. Include the latest possible issuance and payment window of every offered delayed method. The app allows one minute to initialize before those windows.                                      |
+| `PAYSTACK_{TEST,LIVE}_UNPAID_CLOSURE_STATUS`, `CAPTURE_CLOSES_SESSION` | Configure only with authoritative Paystack confirmation. Select `failed` or `abandoned` only if that exact verified status at or after the cutoff proves no funds remain payable or in flight. The captured-session flag requires equivalent closure evidence after an observed capture. |
+| `PAYSTACK_{TEST,LIVE}_CHECKOUT_ENABLED`                                | Enable new sessions only after the operator verifies mode, rates, eligibility, timing, closure, webhook and schedule. Set it to `false` to pause new sessions while issued sessions can still settle.                                                                                    |
+| `CRON_SECRET`                                                          | Server-only bearer credential for the existing host to call the sweep.                                                                                                                                                                                                                   |
+
+After separate authorization, point the isolated merchant webhook to `/api/paystack/webhook`. Schedule `GET /api/cron/payments` with `*/5 * * * *` on the authorized Vercel target that supports it. The deployment operator checks the last saved sweep completion and the oldest unresolved attempt. Payments staff triage unresolved orders after 24 hours. Signed late notices can still queue verification. For recovery after issued payments, pause new sessions and keep verification, expiry and release guards operating while outstanding funds and orders are resolved. Rehearse the previous app against the expanded schema before enrolment.
 
 ## Database and Supabase
 

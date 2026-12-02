@@ -5,10 +5,10 @@ import { siteConfig } from "@/config/site";
 const steps = [
   "Choose your perfume and size",
   "Add one or more perfumes to Cart",
-  "Checkout and Place Order",
-  "Receive your JPScents Order Reference",
-  "Continue on WhatsApp with your reference",
-  "Receive payment details and confirm delivery",
+  "Choose your delivery state",
+  "Review your total with delivery",
+  "Pay securely with Paystack",
+  "Check your order status and keep your reference",
 ];
 export function OrderingSteps() {
   return (

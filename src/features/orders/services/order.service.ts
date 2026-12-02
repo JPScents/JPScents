@@ -4,7 +4,6 @@ import { getCurrentAdmin } from "@/lib/auth/admin";
 import { getPerfumeImageUrl } from "@/lib/supabase/storage";
 
 import { toPublicOrder, toAdminOrder, toAdminOrderRow } from "../mappers/order.mapper";
-import { parseOrderSubmission } from "../parsers/order-submission.parser";
 import {
   findOrderConfirmation,
   findAdminOrder,
@@ -12,9 +11,10 @@ import {
   countOrdersAwaitingPayment,
   countOrdersSince,
   createOrderWithStockDeduction,
+  type OnlineConsent,
   type PublicOrderRecord,
 } from "../repositories/order.repository";
-import type { OrderFilters } from "../types";
+import type { CheckoutInput, OrderCartLine, OrderFilters } from "../types";
 
 function logOrderFailure(operation: string, error: unknown) {
   const failure = error as {
@@ -88,21 +88,14 @@ export async function getOrdersAdminOverview() {
   return { awaitingAction, ordersThisWeek, recentOrders: recentOrders.map(toAdminOrderRow) };
 }
 
-export async function createOrder(linesRaw: unknown, checkoutRaw: unknown, submissionKey: unknown) {
-  const parsed = parseOrderSubmission(linesRaw, checkoutRaw, submissionKey);
-  if (parsed.error !== undefined) {
-    return { error: parsed.error } as const;
-  }
-  if (parsed.errors !== undefined) {
-    return { errors: parsed.errors } as const;
-  }
+export async function createOrder(
+  lines: OrderCartLine[],
+  input: CheckoutInput,
+  submissionKey: string,
+) {
   try {
-    const result = await createOrderWithStockDeduction(
-      parsed.lines,
-      parsed.input,
-      parsed.submissionKey,
-    );
-    if ("error" in result) {
+    const result = await createOrderWithStockDeduction(lines, input, submissionKey);
+    if (!("order" in result) || !result.order) {
       return result;
     }
     return {
@@ -113,5 +106,30 @@ export async function createOrder(linesRaw: unknown, checkoutRaw: unknown, submi
   } catch (error) {
     logOrderFailure("createOrder", error);
     return { error: "We could not create your order. Please try again." } as const;
+  }
+}
+
+export async function createOnlineOrder(
+  lines: OrderCartLine[],
+  input: CheckoutInput,
+  online: OnlineConsent,
+) {
+  try {
+    const submissionKey = `online:${online.browserHash}:${online.after ?? "first"}`;
+    const result = await createOrderWithStockDeduction(lines, input, submissionKey, online);
+    if (!("order" in result) || !result.order) {
+      return result;
+    }
+    return {
+      duplicate: result.duplicate,
+      saved: {
+        id: result.order.id,
+        reference: result.order.reference,
+        confirmationToken: result.order.confirmationToken,
+      },
+    } as const;
+  } catch (error) {
+    logOrderFailure("createOnlineOrder", error);
+    return { error: "We could not save your order. Try again from this browser." } as const;
   }
 }

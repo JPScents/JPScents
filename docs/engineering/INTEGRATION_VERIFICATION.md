@@ -63,3 +63,16 @@ The integration commands used a cleared environment with Node 24 and the Postgre
 ## Milestone 6 acceptance and browser suites
 
 `npm run verify:acceptance` covers D2–D4 on migrated PostgreSQL, including final-unit rollback and replay, cancellation, legacy fallback, private projections, and stale stock conflicts. `npm run test:e2e` runs a Chromium production-build suite with disposable Supabase services and synthetic data. It exercises checkout retries and private confirmation, Admin magic links, private image access, inventory edits and cancellation, and denied non-Admin access. Required hosted results and migration rehearsal evidence are recorded on [PR #1](https://github.com/JPScents/JPScents/pull/1).
+
+## Enrolled online checkout
+
+Keep the existing suites and use the `PostgreSQL approved acceptance` selector for the new ADR-0013 scenarios. Run the new cases on the migrated disposable database with a separate observer. Use competing application connections for concurrent Pay, verification versus expiry, and cancellation and refund retries.
+
+| Acceptance | Committed observations                                                                                                                                                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| AC1–AC2    | Rate grouping, overrides, version conflicts and restricted deletion. Reject stale accepted line and delivery facts even at the same total. Verify one order, immutable facts, attempt, event and hold through private recovery, last-unit bestseller clearance, rollback and fenced publication. |
+| AC4, AC6   | Verify paid time at the cutoff, application time before grace ends, verified unpaid closure, uncertain expiry and one restoration. Verify missed and overlapping sweeps, unresolved status after expiry, and the 24-hour staff handoff.                                                          |
+| AC7        | Keep late, duplicate and mismatched captures visible. Match full refunds to the captured provider transaction and its mode. Preserve terminal states, require a fulfilment hold and staff confirmation for paid cancellation, and prove no restoration after dispatch.                           |
+| AC8        | Populate synthetic manual records against the old schema, apply the forward migration, and verify existing amounts and the previous application's manual paths. Verify new table grants and RLS by direct role checks.                                                                           |
+
+Exercise browser capability and response-loss recovery in the disposable Chromium suite. The hosted candidate supplies the Paystack Test and actual scheduler evidence required by the milestone. [Verification contract](VERIFICATION_CONTRACT.md#enrolled-online-checkout)

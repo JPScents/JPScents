@@ -1,9 +1,20 @@
 "use client";
 
+import type { CheckoutMode, OrderCartLine } from "@/features/orders";
 import { Checkout as OrderCheckout } from "@/features/orders/client";
 import { useCart } from "@/features/cart";
 
-export function Checkout() {
+export function Checkout({
+  mode = "manual",
+  after,
+  restartItems,
+  supportUrl,
+}: {
+  mode?: CheckoutMode;
+  after?: string;
+  restartItems?: OrderCartLine[];
+  supportUrl?: string;
+}) {
   const cart = useCart();
 
   if (cart.resolutionState !== "idle") {
@@ -25,5 +36,28 @@ export function Checkout() {
     );
   }
 
-  return <OrderCheckout cart={cart} />;
+  if (!cart.items.length && restartItems?.length) {
+    return (
+      <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
+        <h1 className="font-display text-5xl">Start a new order</h1>
+        <p className="mt-4 text-jp-text-secondary">
+          Add the previous items to your cart and check current prices and availability.
+        </p>
+        <button
+          type="button"
+          className="btn-primary mt-5"
+          onClick={() => {
+            for (const item of restartItems) {
+              cart.addItem(item.perfumeVariantId, item.quantity);
+            }
+            cart.setOpen(false);
+          }}
+        >
+          Add previous items
+        </button>
+      </section>
+    );
+  }
+
+  return <OrderCheckout cart={cart} mode={mode} after={after} supportUrl={supportUrl} />;
 }

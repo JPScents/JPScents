@@ -1,0 +1,217 @@
+import "server-only";
+
+import type { PaymentMode, Prisma } from "@/db/generated/client";
+import { prisma } from "@/db/prisma";
+
+import { hasOpenPaymentIssue } from "../utils/payment-policy";
+import {
+  lockOnlineOrder,
+  paymentReference,
+  unverifiedChargeSignals,
+} from "./online-checkout.repository";
+
+const initializationLeaseMs = 15_000;
+const verificationLeaseMs = 20_000;
+
+export async function claimPaymentInitialization(
+  orderId: string,
+  browserHash: string,
+  enabledMode: PaymentMode | undefined,
+) {
+  return await prisma.$transaction(async (tx) => {
+    await lockOnlineOrder(tx, orderId);
+    const checkout = await tx.onlineCheckout.findFirst({
+      where: { orderId, browserHash },
+      include: {
+        order: { select: { status: true, stockRestoredAt: true, emailSnapshot: true } },
+        attempts: { include: { captures: true, chargeSignals: unverifiedChargeSignals } },
+      },
+    });
+    const now = new Date();
+    if (
+      !checkout ||
+      checkout.order.status !== "AWAITING_PAYMENT" ||
+      checkout.order.stockRestoredAt !== null ||
+      checkout.paymentCutoff <= now ||
+      hasOpenPaymentIssue(checkout.attempts) ||
+      checkout.attempts.some((attempt) => attempt.captures.length > 0)
+    ) {
+      return null;
+    }
+    const attempt = checkout.attempts.find((entry) => entry.retiredAt === null);
+    if (!attempt || attempt.closedAt || attempt.paymentUncertain) {
+      return null;
+    }
+    if (attempt.publishedAt) {
+      return !attempt.resumeBlocked && attempt.hostedUrl ? { url: attempt.hostedUrl } : null;
+    }
+    if (
+      checkout.mode !== enabledMode ||
+      checkout.initializeBy <= now ||
+      !checkout.order.emailSnapshot
+    ) {
+      return null;
+    }
+    let active = attempt;
+    if (attempt.initializingAt) {
+      if (now.getTime() - attempt.initializingAt.getTime() < initializationLeaseMs) {
+        return null;
+      }
+      // The order lock serializes retirement with publication. The old link never left the server.
+      await tx.paymentAttempt.update({
+        where: { id: attempt.id },
+        data: { retiredAt: now, closedAt: now },
+      });
+      active = await tx.paymentAttempt.create({
+        data: { orderId, reference: paymentReference() },
+        include: { captures: true, chargeSignals: unverifiedChargeSignals },
+      });
+    }
+    await tx.paymentAttempt.update({
+      where: { id: active.id },
+      data: { initializingAt: now },
+    });
+    return {
+      request: {
+        id: active.id,
+        reference: active.reference,
+        mode: checkout.mode,
+        amountMinor: checkout.totalMinor,
+        email: checkout.order.emailSnapshot,
+      },
+    };
+  });
+}
+
+export async function publishCheckoutLink(orderId: string, attemptId: string, hostedUrl: string) {
+  return await prisma.$transaction(async (tx) => {
+    await lockOnlineOrder(tx, orderId);
+    const now = new Date();
+    const published = await tx.paymentAttempt.updateMany({
+      where: {
+        id: attemptId,
+        orderId,
+        initializingAt: { not: null },
+        retiredAt: null,
+        publishedAt: null,
+        closedAt: null,
+        paymentUncertain: false,
+        checkout: {
+          initializeBy: { gt: now },
+          attempts: {
+            none: {
+              OR: [
+                { paymentUncertain: true },
+                { captures: { some: {} } },
+                { chargeSignals: { some: { processedAt: null } } },
+              ],
+            },
+          },
+          order: { status: "AWAITING_PAYMENT", stockRestoredAt: null },
+        },
+      },
+      data: { publishedAt: now, hostedUrl, nextCheckAt: new Date(now.getTime() + 15_000) },
+    });
+    return published.count === 1;
+  });
+}
+
+export async function requestPaymentVerification(
+  reference: string,
+  mode: PaymentMode,
+  refundRequested: boolean,
+  transactionId: string | null = null,
+) {
+  return await prisma.$transaction(async (tx) => {
+    const attempt = await tx.paymentAttempt.findFirst({
+      where: { reference, checkout: { mode } },
+      select: { id: true, orderId: true },
+    });
+    if (!attempt) {
+      return;
+    }
+    await lockOnlineOrder(tx, attempt.orderId);
+    if (transactionId) {
+      const recorded = await tx.paymentChargeSignal.upsert({
+        where: {
+          attemptId_providerTransactionId: {
+            attemptId: attempt.id,
+            providerTransactionId: transactionId,
+          },
+        },
+        create: { attemptId: attempt.id, providerTransactionId: transactionId },
+        update: {},
+      });
+      if (recorded.processedAt) {
+        return;
+      }
+    }
+    await tx.paymentAttempt.update({
+      where: { id: attempt.id },
+      data: {
+        verificationVersion: { increment: 1 },
+        nextCheckAt: new Date(),
+        ...(refundRequested || !transactionId
+          ? { paymentUncertain: true, resumeBlocked: true }
+          : {}),
+        ...(refundRequested ? { refundCheckPending: true } : {}),
+      },
+    });
+  });
+}
+
+const verificationLeaseSelect = {
+  id: true,
+  reference: true,
+  orderId: true,
+  verificationVersion: true,
+  paymentUncertain: true,
+  checkout: { select: { mode: true } },
+} satisfies Prisma.PaymentAttemptSelect;
+
+export async function claimVerification(reference: string, force = false) {
+  const now = new Date();
+  return await prisma.$transaction(async (tx) => {
+    const claimed = await tx.paymentAttempt.updateMany({
+      where: {
+        reference,
+        ...(force ? {} : { nextCheckAt: { lte: now } }),
+        OR: [{ verificationLeaseUntil: null }, { verificationLeaseUntil: { lte: now } }],
+      },
+      data: {
+        verificationLeaseUntil: new Date(now.getTime() + verificationLeaseMs),
+        verificationVersion: { increment: 1 },
+      },
+    });
+    if (!claimed.count) {
+      return null;
+    }
+    return await tx.paymentAttempt.findUniqueOrThrow({
+      where: { reference },
+      select: verificationLeaseSelect,
+    });
+  });
+}
+
+export type VerificationLease = NonNullable<Awaited<ReturnType<typeof claimVerification>>>;
+
+export async function listDuePaymentReferences(now: Date, take: number) {
+  return await prisma.paymentAttempt.findMany({
+    where: {
+      nextCheckAt: { lte: now },
+      OR: [{ verificationLeaseUntil: null }, { verificationLeaseUntil: { lte: now } }],
+    },
+    select: { reference: true },
+    orderBy: [{ nextCheckAt: "asc" }, { id: "asc" }],
+    take,
+  });
+}
+
+export async function pendingChargeSignals(attemptId: string) {
+  return await prisma.paymentChargeSignal.findMany({
+    where: { attemptId, processedAt: null },
+    select: { providerTransactionId: true },
+    orderBy: { recordedAt: "asc" },
+    take: 3,
+  });
+}

@@ -3,9 +3,11 @@
 import Link from "next/link";
 
 import { siteConfig } from "@/config/site";
+import { formatNairaFromMinor } from "@/shared/utils/format-naira";
 
 import { useCheckout } from "../hooks/useCheckout";
 import type { CheckoutCart, CheckoutForm } from "../types";
+import type { CheckoutMode } from "../types/checkout.types";
 import {
   CUSTOM_CITY_MAX_LENGTH,
   nigeriaStates,
@@ -18,11 +20,13 @@ function Fields({
   update,
   errors,
   fields,
+  emailRequired = false,
 }: {
   form: CheckoutForm;
   update: (field: keyof CheckoutForm, value: string) => void;
   errors: Record<string, string>;
   fields: [keyof CheckoutForm, string, string, string][];
+  emailRequired?: boolean;
 }) {
   return (
     <>
@@ -45,6 +49,7 @@ function Fields({
               onChange={(event) => update(key, event.target.value)}
               placeholder={placeholder}
               type={type}
+              required={key === "email" && emailRequired}
               inputMode={key === "whatsappNumber" ? "tel" : undefined}
               autoComplete={
                 (
@@ -69,8 +74,32 @@ function Fields({
   );
 }
 
-export function Checkout({ cart }: { cart: CheckoutCart }) {
-  const { form, errors, message, pending, cities, update, updateState, submit } = useCheckout(cart);
+export function Checkout({
+  cart,
+  mode = "manual",
+  after,
+  supportUrl,
+}: {
+  cart: CheckoutCart;
+  mode?: CheckoutMode;
+  after?: string;
+  supportUrl?: string;
+}) {
+  const {
+    form,
+    errors,
+    message,
+    pending,
+    cities,
+    update,
+    updateState,
+    submit,
+    quote,
+    quoteError,
+    quotePending,
+    retryQuote,
+  } = useCheckout(cart, mode, after);
+  const online = mode === "online";
   if (!cart.items.length || cart.hasInvalidLines) {
     return (
       <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
@@ -87,37 +116,47 @@ export function Checkout({ cart }: { cart: CheckoutCart }) {
       </section>
     );
   }
-  const resolved = {
-    items: cart.lines
-      .filter((line) => line.isValid)
-      .map((line) => ({
-        name: line.name ?? "Perfume",
-        sizeLabel: line.sizeLabel ?? "",
-        quantity: line.requestedQuantity,
-        unitPriceMinor: line.unitPriceMinor ?? 0,
-        lineTotalMinor: line.lineAmountMinor,
-        imageUrl: line.imageUrl,
-      })),
-    subtotalMinor: cart.subtotalMinor,
-  };
+  const resolved = quote
+    ? {
+        online: quote,
+        subtotalMinor: quote.subtotalMinor,
+        items: quote.lines.map((line) => ({
+          ...line,
+          imageUrl: cart.lines.find((item) => item.perfumeVariantId === line.perfumeVariantId)
+            ?.imageUrl,
+          lineTotalMinor: line.quantity * line.unitPriceMinor,
+        })),
+      }
+    : {
+        items: cart.lines
+          .filter((line) => line.isValid)
+          .map((line) => ({
+            name: line.name ?? "Perfume",
+            sizeLabel: line.sizeLabel ?? "",
+            quantity: line.requestedQuantity,
+            unitPriceMinor: line.unitPriceMinor ?? 0,
+            lineTotalMinor: line.lineAmountMinor,
+            imageUrl: line.imageUrl,
+          })),
+        subtotalMinor: cart.subtotalMinor,
+      };
   return (
     <section className="mx-auto max-w-public-container px-public-gutter-mobile py-12 lg:px-public-gutter-desktop lg:py-16">
       <div className="border-b pb-8 lg:flex lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[.16em] text-jp-olive">Checkout</p>
-          <h1 className="mt-3 font-display text-6xl lg:text-7xl">Place your order</h1>
+          <h1 className="font-display text-6xl lg:text-7xl">Checkout</h1>
         </div>
         <p className="mt-4 max-w-md text-sm leading-6 text-jp-text-secondary">
-          Payment isn’t taken online. Place your order to receive a reference, then continue on
-          WhatsApp for payment and delivery.
+          {online
+            ? "Choose your delivery state, review the full total, then pay securely on Paystack."
+            : "Place your order to receive a reference, then continue on WhatsApp for payment and delivery."}
         </p>
       </div>
       <form onSubmit={submit} className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_25rem]">
         <div className="space-y-10">
-          <fieldset className="grid gap-5 border-t pt-6">
+          <fieldset disabled={pending} className="grid gap-5 border-t pt-6">
             <legend className="flex w-full items-center justify-between border-b pb-4 font-display text-3xl">
-              Contact details{" "}
-              <span className="font-sans text-xs tracking-[.14em] text-jp-olive">01</span>
+              Contact details
             </legend>
             <div className="grid gap-5 lg:grid-cols-2">
               <Fields
@@ -134,15 +173,17 @@ export function Checkout({ cart }: { cart: CheckoutCart }) {
                   form={form}
                   update={update}
                   errors={errors}
-                  fields={[["email", "Email (optional)", "you@example.com", "email"]]}
+                  fields={[
+                    ["email", online ? "Email" : "Email (optional)", "you@example.com", "email"],
+                  ]}
+                  emailRequired={online}
                 />
               </div>
             </div>
           </fieldset>
-          <fieldset className="grid gap-5 border-t pt-6">
+          <fieldset disabled={pending} className="grid gap-5 border-t pt-6">
             <legend className="flex w-full items-center justify-between border-b pb-4 font-display text-3xl">
-              Delivery details{" "}
-              <span className="font-sans text-xs tracking-[.14em] text-jp-olive">02</span>
+              Delivery details
             </legend>
             <div className="grid gap-5 lg:grid-cols-2">
               <label className="grid gap-2 text-sm font-semibold">
@@ -240,23 +281,45 @@ export function Checkout({ cart }: { cart: CheckoutCart }) {
               ]}
             />
           </fieldset>
+        </div>
+        <div className="space-y-4">
+          <OrderSummary order={resolved} awaitsQuote={online && !quote} />
+          {quotePending ? <p role="status">Checking your total…</p> : null}
+          {quoteError ? (
+            <div className="space-y-2 text-sm">
+              <p role="status">{quoteError}</p>
+              <button type="button" onClick={retryQuote} className="underline">
+                Check delivery again
+              </button>
+              {supportUrl ? (
+                <a href={supportUrl} target="_blank" rel="noreferrer" className="block underline">
+                  Contact JPScents on WhatsApp
+                </a>
+              ) : null}
+            </div>
+          ) : null}
           {message ? (
             <p role="alert" className="text-sm text-destructive">
               {message}
             </p>
           ) : null}
           <button
-            disabled={pending}
+            disabled={pending || mode === "paused" || (online && !quote)}
             className="h-14 w-full bg-jp-text-primary text-sm font-bold uppercase tracking-[.08em] text-jp-surface disabled:opacity-50"
           >
-            {pending ? "Saving order…" : "Place order"}
+            {pending
+              ? "Saving order…"
+              : online
+                ? quote
+                  ? `Pay ${formatNairaFromMinor(quote.totalMinor)}`
+                  : "Pay"
+                : "Place order"}
           </button>
           <div className="flex justify-between gap-4 text-xs text-jp-text-secondary">
             <Link href={siteConfig.routes.cart}>← Return to Cart</Link>
-            <span>No payment is taken online.</span>
+            {online ? <span>Secure payment on Paystack</span> : null}
           </div>
         </div>
-        <OrderSummary order={resolved} />
       </form>
     </section>
   );

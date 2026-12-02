@@ -44,7 +44,7 @@ vi.mock("next/image", () => ({
   default: () => null,
 }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn() }),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
 }));
 
 import { AdminOrderDetail, Checkout, Confirmation } from "@/features/orders/client";

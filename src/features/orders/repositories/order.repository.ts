@@ -2,14 +2,30 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 
+import { commerceConfig } from "@/config/commerce";
+import type { PaymentTerms } from "@/config/payments";
 import { Prisma, type OrderStatus } from "@/db/generated/client";
 import { prisma } from "@/db/prisma";
-
-import { commerceConfig } from "@/config/commerce";
 import { deductStockForOrder, restoreStockForOrder } from "@/features/catalogue/server";
 import { CustomerIdentityConflict, resolveCustomerForOrder } from "@/features/customers/server";
 
 import type { CheckoutInput, OrderCartLine, OrderFilters } from "../types";
+import type { CheckoutQuote } from "../types/checkout.types";
+import { buildCheckoutQuote, fitsPaymentRange } from "../utils/checkout-quote";
+import {
+  canDispatchOnlineOrder,
+  canRestartOnlineOrder,
+  canShopAgain,
+} from "../utils/payment-policy";
+import { findEffectiveDeliveryFee, lockDeliveryRates } from "./delivery-rate.repository";
+import {
+  findPrivateCheckout,
+  lockCheckoutBrowser,
+  lockOnlineOrder,
+  newOnlineCheckout,
+  onlineOrderFacts,
+  unverifiedChargeSignals,
+} from "./online-checkout.repository";
 
 const orderItems = {
   include: {
@@ -25,6 +41,8 @@ const publicOrderSelect = {
   status: true,
   createdAt: true,
   items: orderItems,
+  stockRestoredAt: true,
+  onlineCheckout: { select: onlineOrderFacts },
 } satisfies Prisma.OrderSelect;
 
 const checkoutOrderSelect = {
@@ -37,6 +55,14 @@ const adminOrderInclude = {
   items: orderItems,
   customer: true,
   statusEvents: { orderBy: { createdAt: "asc" } },
+  onlineCheckout: {
+    include: {
+      attempts: {
+        include: { captures: true, chargeSignals: unverifiedChargeSignals },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  },
 } satisfies Prisma.OrderInclude;
 
 export type PublicOrderRecord = Prisma.OrderGetPayload<{ select: typeof publicOrderSelect }>;
@@ -80,6 +106,7 @@ export async function listOrderRecords(filters: OrderFilters = {}, take?: number
     select: {
       reference: true,
       subtotalMinor: true,
+      onlineCheckout: { select: onlineOrderFacts },
       status: true,
       createdAt: true,
       customerNameSnapshot: true,
@@ -103,6 +130,38 @@ export async function countOrdersSince(start: Date) {
 }
 
 class OrderConflict extends Error {}
+class CheckoutQuoteChanged extends Error {
+  constructor(readonly quote: CheckoutQuote) {
+    super("Checkout quote changed");
+  }
+}
+
+export type OnlineConsent = {
+  browserHash: string;
+  fingerprint: string;
+  terms: PaymentTerms;
+  after?: string;
+};
+
+async function checkCheckoutAdmission(tx: Prisma.TransactionClient, online: OnlineConsent) {
+  await lockCheckoutBrowser(tx, online.browserHash);
+  const latest = await findPrivateCheckout(online.browserHash, undefined, tx);
+  if (!latest) {
+    if (online.after) {
+      throw new OrderConflict("Open your order status to start a new checkout.");
+    }
+    return null;
+  }
+  if (latest.reference !== online.after) {
+    return latest;
+  }
+  await lockOnlineOrder(tx, latest.id);
+  const previous = await findPrivateCheckout(online.browserHash, latest.reference, tx);
+  if (!previous || (!canRestartOnlineOrder(previous) && !canShopAgain(previous))) {
+    throw new OrderConflict("This order is still being resolved. Open your order status.");
+  }
+  return null;
+}
 const REFERENCE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
 function createReference() {
@@ -114,16 +173,29 @@ export async function createOrderWithStockDeduction(
   lines: OrderCartLine[],
   input: CheckoutInput,
   submissionKey: string,
+  online?: OnlineConsent,
 ) {
   try {
     return await prisma.$transaction(
       async (tx) => {
+        const previous = online && (await checkCheckoutAdmission(tx, online));
         const duplicate = await tx.order.findUnique({
-          where: { submissionKey },
+          where: previous ? { id: previous.id } : { submissionKey },
           select: checkoutOrderSelect,
         });
         if (duplicate) {
+          if (online && !previous) {
+            throw new OrderConflict("This checkout already has an order. Open your order status.");
+          }
           return { order: duplicate, duplicate: true };
+        }
+
+        if (online) {
+          await lockDeliveryRates(tx);
+        }
+        const feeMinor = online ? await findEffectiveDeliveryFee(input.deliveryState, tx) : null;
+        if (online && feeMinor === null) {
+          throw new OrderConflict("Online delivery is unavailable for this destination.");
         }
 
         const stock = await deductStockForOrder(tx, lines);
@@ -135,6 +207,31 @@ export async function createOrderWithStockDeduction(
           (total, line) => total + byId.get(line.perfumeVariantId)!.priceMinor * line.quantity,
           0,
         );
+        const quote =
+          online && feeMinor !== null
+            ? buildCheckoutQuote(
+                input.deliveryState,
+                feeMinor,
+                lines.map((line) => {
+                  const variant = byId.get(line.perfumeVariantId)!;
+                  return {
+                    ...line,
+                    name: variant.perfume.name,
+                    sizeLabel: `${variant.sizeValue.toString()} ${variant.sizeUnit}`,
+                    unitPriceMinor: variant.priceMinor,
+                  };
+                }),
+                online.browserHash,
+              )
+            : null;
+        if (online && quote) {
+          if (!fitsPaymentRange(quote.totalMinor, online.terms)) {
+            throw new OrderConflict("This total is outside the range for online payment.");
+          }
+          if (quote.fingerprint !== online.fingerprint) {
+            throw new CheckoutQuoteChanged(quote);
+          }
+        }
         const customer = await resolveCustomerForOrder(tx, {
           name: input.customerName,
           whatsappNumber: input.whatsappNumber,
@@ -173,6 +270,18 @@ export async function createOrderWithStockDeduction(
               }),
             },
             statusEvents: { create: { toStatus: "AWAITING_PAYMENT" } },
+            ...(online && quote
+              ? {
+                  onlineCheckout: {
+                    create: newOnlineCheckout(
+                      online.browserHash,
+                      quote.deliveryFeeMinor,
+                      quote.totalMinor,
+                      online.terms,
+                    ),
+                  },
+                }
+              : {}),
           },
         });
         return { order: complete, duplicate: false };
@@ -180,11 +289,15 @@ export async function createOrderWithStockDeduction(
       { maxWait: 10_000, timeout: 15_000 },
     );
   } catch (error) {
+    if (error instanceof CheckoutQuoteChanged) {
+      return { quoteChanged: error.quote } as const;
+    }
     // A duplicate can lose a stock race before reaching the submission-key constraint.
     // Resolve it after rollback, when the winning transaction's order is visible.
     if (
-      error instanceof OrderConflict ||
-      (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")
+      !online &&
+      (error instanceof OrderConflict ||
+        (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002"))
     ) {
       const duplicate = await prisma.order.findUnique({
         where: { submissionKey },
@@ -206,9 +319,26 @@ export async function updateOrderStatus(
   nextStatus: Exclude<OrderStatus, "CANCELLED">,
 ) {
   return await prisma.$transaction(async (tx) => {
-    const order = await tx.order.findUnique({ where: { reference } });
-    if (!order) {
+    const initial = await tx.order.findUnique({
+      where: { reference },
+      include: { onlineCheckout: { select: onlineOrderFacts } },
+    });
+    if (!initial) {
       return { error: "Order not found." } as const;
+    }
+    let order = initial;
+    if (initial.onlineCheckout) {
+      await lockOnlineOrder(tx, initial.id);
+      order = await tx.order.findUniqueOrThrow({
+        where: { id: initial.id },
+        include: { onlineCheckout: { select: onlineOrderFacts } },
+      });
+      if (nextStatus !== "DELIVERED" || !canDispatchOnlineOrder(order)) {
+        return {
+          error:
+            "Delivery requires verified payment and an order without a fulfilment hold or payment issue.",
+        } as const;
+      }
     }
     if (order.status === "CANCELLED") {
       return { error: "Cancelled orders cannot be reopened." } as const;
@@ -233,9 +363,15 @@ export async function updateOrderStatus(
 export async function cancelOrderAndRestoreStock(reference: string) {
   return await prisma.$transaction(
     async (tx) => {
-      const order = await tx.order.findUnique({ where: { reference }, include: { items: true } });
+      const order = await tx.order.findUnique({
+        where: { reference },
+        include: { items: true, onlineCheckout: { select: { orderId: true } } },
+      });
       if (!order) {
         return { error: "Order not found." } as const;
+      }
+      if (order.onlineCheckout) {
+        return { error: "Use the verified online refund and cancellation controls." } as const;
       }
       if (order.status === "CANCELLED" && order.stockRestoredAt) {
         return { unchanged: true } as const;
@@ -250,20 +386,7 @@ export async function cancelOrderAndRestoreStock(reference: string) {
       if (claimed.count !== 1) {
         return { error: "This order was updated elsewhere. Refresh and try again." } as const;
       }
-      const quantities = new Map<string, number>();
-      for (const item of order.items) {
-        quantities.set(
-          item.perfumeVariantId,
-          (quantities.get(item.perfumeVariantId) ?? 0) + item.quantity,
-        );
-      }
-      const restored = await restoreStockForOrder(
-        tx,
-        [...quantities].map(([perfumeVariantId, quantity]) => ({ perfumeVariantId, quantity })),
-      );
-      if (!restored) {
-        throw new OrderConflict("Unable to restore order stock.");
-      }
+      await restorePlacedOrderStock(tx, order.items);
       await tx.orderStatusEvent.create({
         data: { orderId: order.id, fromStatus: order.status, toStatus: "CANCELLED" },
       });
@@ -271,4 +394,24 @@ export async function cancelOrderAndRestoreStock(reference: string) {
     },
     { maxWait: 10_000, timeout: 15_000 },
   );
+}
+
+export async function restorePlacedOrderStock(
+  tx: Prisma.TransactionClient,
+  items: OrderCartLine[],
+) {
+  const quantities = new Map<string, number>();
+  for (const item of items) {
+    quantities.set(
+      item.perfumeVariantId,
+      (quantities.get(item.perfumeVariantId) ?? 0) + item.quantity,
+    );
+  }
+  const restored = await restoreStockForOrder(
+    tx,
+    [...quantities].map(([perfumeVariantId, quantity]) => ({ perfumeVariantId, quantity })),
+  );
+  if (!restored) {
+    throw new OrderConflict("Unable to restore order stock.");
+  }
 }

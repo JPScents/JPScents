@@ -19,6 +19,9 @@ export default defineConfig({
     command: "npm run start -- --hostname 127.0.0.1 --port 3000",
     url: "http://localhost:3000",
     reuseExistingServer: false,
-    env: { JP_E2E_LOCAL_ADMIN_KEY: "" },
+    env: {
+      JP_E2E_LOCAL_ADMIN_KEY: "",
+      NODE_OPTIONS: `--import=${new URL("./tests/e2e/fixtures/paystack-transport.mjs", import.meta.url).href}`,
+    },
   },
 });

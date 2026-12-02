@@ -123,6 +123,7 @@ model Order {
   customer                Customer           @relation(fields: [customerId], references: [id], onDelete: Restrict)
   items                   OrderItem[]
   statusEvents            OrderStatusEvent[]
+  onlineCheckout          OnlineCheckout?
 
   @@index([status, createdAt])
   @@index([customerId, createdAt])
@@ -153,4 +154,131 @@ model OrderStatusEvent {
   order      Order        @relation(fields: [orderId], references: [id], onDelete: Restrict)
 
   @@index([orderId, createdAt])
+}
+
+enum PaymentMode {
+  TEST
+  LIVE
+}
+
+enum PaymentIssue {
+  AMOUNT_OR_CURRENCY
+  PAYMENT_TIME
+  REVERSAL
+  PAYMENT_REVIEW
+  HOLD_RELEASED
+  DUPLICATE
+}
+
+enum RefundState {
+  UNCHECKED
+  UNAVAILABLE
+  NONE
+  PENDING
+  PARTIAL
+  PROCESSED
+}
+
+model DeliveryRatePolicy {
+  id      Int @id
+  version Int @default(1)
+}
+
+model DeliveryRateGroup {
+  id       String              @id @default(uuid()) @db.Uuid
+  name     String              @unique
+  feeMinor Int
+  states   DeliveryStateRate[]
+}
+
+model DeliveryStateRate {
+  state         String             @id
+  groupId       String?            @db.Uuid
+  overrideMinor Int?
+  group         DeliveryRateGroup? @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@index([groupId])
+}
+
+model OnlineCheckout {
+  orderId              String           @id @db.Uuid
+  browserHash          String
+  deliveryFeeMinor     Int
+  totalMinor           Int
+  mode                 PaymentMode
+  initializeBy         DateTime
+  paymentCutoff        DateTime
+  holdUntil            DateTime
+  followUpUntil        DateTime
+  unpaidClosureStatus  String
+  captureClosesSession Boolean
+  fulfilmentHeldAt     DateTime?
+  fulfilmentHeldBy     String?
+  stockConfirmedBy     String?
+  createdAt            DateTime         @default(now())
+  order                Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  attempts             PaymentAttempt[]
+
+  @@index([browserHash, createdAt])
+  @@index([holdUntil])
+}
+
+model PaymentAttempt {
+  id                     String                @id @default(uuid()) @db.Uuid
+  orderId                String                @db.Uuid
+  reference              String                @unique
+  createdAt              DateTime              @default(now())
+  initializingAt         DateTime?
+  retiredAt              DateTime?
+  publishedAt            DateTime?
+  hostedUrl              String?
+  nextCheckAt            DateTime?
+  verificationVersion    Int                   @default(0)
+  verificationLeaseUntil DateTime?
+  closedAt               DateTime?
+  refundCheckPending     Boolean               @default(false)
+  paymentUncertain       Boolean               @default(false)
+  resumeBlocked          Boolean               @default(false)
+  checkout               OnlineCheckout        @relation(fields: [orderId], references: [orderId], onDelete: Restrict)
+  captures               PaymentCapture[]
+  chargeSignals          PaymentChargeSignal[]
+
+  @@index([orderId])
+  @@index([nextCheckAt])
+}
+
+model PaymentCapture {
+  id                    String         @id @default(uuid()) @db.Uuid
+  attemptId             String         @db.Uuid
+  providerTransactionId String
+  mode                  PaymentMode
+  amountMinor           BigInt
+  currency              String
+  paidAt                DateTime?
+  verifiedAt            DateTime
+  issue                 PaymentIssue?
+  refundState           RefundState    @default(UNCHECKED)
+  refundCheckedAt       DateTime?
+  providerRefundId      String?
+  refundVerifiedAt      DateTime?
+  attempt               PaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+
+  @@unique([mode, providerTransactionId])
+  @@index([attemptId])
+}
+
+model PaymentSweep {
+  id                 Int       @id
+  completedAt        DateTime
+  oldestUnresolvedAt DateTime?
+}
+
+model PaymentChargeSignal {
+  attemptId             String         @db.Uuid
+  providerTransactionId String
+  recordedAt            DateTime       @default(now())
+  processedAt           DateTime?
+  attempt               PaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+
+  @@id([attemptId, providerTransactionId])
 }

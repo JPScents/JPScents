@@ -1,4 +1,4 @@
-import type { OrderStatus } from "@/db/generated/client";
+import type { OrderStatus, PaymentIssue, RefundState } from "@/db/generated/client";
 
 export type OrderCartLine = { perfumeVariantId: string; quantity: number };
 export type CheckoutInput = {
@@ -21,6 +21,36 @@ export type OrderLine = {
   imageUrl?: string;
 };
 
+export type OnlineOrderStatus = {
+  deliveryFeeMinor: number;
+  totalMinor: number;
+  phase: "checking" | "paid" | "expired" | "cancelled" | "review";
+  canResume: boolean;
+  canRestart: boolean;
+  needsStaff: boolean;
+};
+
+export type OnlinePaymentAdmin = {
+  canDispatch: boolean;
+  held: boolean;
+  issueOpen: boolean;
+  canCancel: boolean;
+  attempts: Array<{
+    reference: string;
+    closed: boolean;
+    uncertain: boolean;
+    captures: Array<{
+      transactionId: string;
+      amountMinor: string;
+      currency: string;
+      verifiedAt: Date;
+      issue: PaymentIssue | null;
+      refundState: RefundState;
+      refundCheckedAt: Date | null;
+    }>;
+  }>;
+};
+
 export type PublicOrder = {
   reference: string;
   subtotalMinor: number;
@@ -28,10 +58,12 @@ export type PublicOrder = {
   createdAt: Date;
   usesCurrentCatalogueDetails: boolean;
   items: OrderLine[];
+  online?: OnlineOrderStatus;
 };
 
 export type AdminOrder = PublicOrder & {
   legacy: boolean;
+  payment?: OnlinePaymentAdmin;
   customerName: string;
   whatsappNumber: string;
   email: string | null;
@@ -55,6 +87,8 @@ export type AdminOrderRow = {
   status: OrderStatus;
   createdAt: Date;
   itemCount: number;
+  totalMinor?: number;
+  paymentNeedsReview?: boolean;
 };
 
 export type CheckoutForm = Required<CheckoutInput> & { customCity: string };

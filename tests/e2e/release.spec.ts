@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 
 import { expect, test, type Page } from "@playwright/test";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -107,22 +108,57 @@ async function followMagicLink(page: Page, email: string) {
   await page.goto(link.href);
 }
 
-test("guest can retry checkout without a second order and confirmation is private", async ({
+test("guest reviews a mobile quote, recovers a lost response and sees verified payment in the originating browser", async ({
   page,
   browser,
+  context,
 }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const product = await perfume("guest-amber", 1);
   await db.perfume.update({ where: { id: product.id }, data: { isBestseller: true } });
+  await db.deliveryStateRate.upsert({
+    where: { state: "Lagos" },
+    create: { state: "Lagos", overrideMinor: 20_000 },
+    update: { overrideMinor: 20_000 },
+  });
   const [variant] = product.variants;
   await page.goto("/perfumes/guest-amber");
   await page.getByRole("button", { name: "Add to Cart" }).click();
   await expect(page.getByRole("dialog", { name: "Your cart" })).toBeVisible();
   await page.goto("/checkout");
+  const secondTab = await context.newPage();
+  try {
+    await secondTab.goto("/checkout");
+    await Promise.all(
+      [page, secondTab].map((tab) =>
+        tab.locator('select[autocomplete="address-level1"]').selectOption("Lagos"),
+      ),
+    );
+    await expect(page.getByRole("button", { name: /^Pay / })).toBeEnabled();
+    await expect(secondTab.getByRole("button", { name: /^Pay / })).toBeEnabled();
+  } finally {
+    await secondTab.close();
+  }
+
   await page.getByLabel("Full name").fill("Synthetic Guest");
   await page.getByLabel("WhatsApp number").fill("08031234567");
-  await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
+  await page.getByLabel("Email", { exact: true }).fill("guest@example.test");
   await page.locator('select[autocomplete="address-level2"]').selectOption("Ikeja");
   await page.getByLabel("Delivery address").fill("1 Synthetic Street");
+
+  const orderCount = () =>
+    db.order.count({ where: { items: { some: { perfumeVariantId: variant.id } } } });
+  const pay = page.getByRole("button", { name: /^Pay / });
+  await db.deliveryStateRate.update({ where: { state: "Lagos" }, data: { overrideMinor: 15_000 } });
+  await db.perfumeVariant.update({ where: { id: variant.id }, data: { priceMinor: 125_000 } });
+  await pay.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Review the updated total" }),
+  ).toBeVisible();
+  expect(await orderCount()).toBe(0);
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("guest@example.test");
+  await expect(page.getByRole("region", { name: "Order summary" })).toContainText("₦150");
 
   let lostResponse = false;
   await page.route("**/checkout", async (route) => {
@@ -138,20 +174,48 @@ test("guest can retry checkout without a second order and confirmation is privat
     }
     await route.continue();
   });
-  const place = page.getByRole("button", { name: "Place order" });
-  await place.click();
-  const orderCount = () =>
-    db.order.count({ where: { items: { some: { perfumeVariantId: variant.id } } } });
-  await expect
-    .poll(orderCount, { message: "the first request committed despite the interruption" })
-    .toBe(1);
-  expect(lostResponse, "the test interrupted the first checkout response").toBe(true);
+  await pay.click();
+  await expect.poll(orderCount).toBe(1);
+  expect(lostResponse).toBe(true);
   await expect(
     page.getByText("Unable to place this order. Please try again.", { exact: true }),
   ).toBeVisible();
-  await place.click();
-  await expect(page.getByRole("heading", { name: "Your order is confirmed." })).toBeVisible();
+  const confirmationWasDropped = !(await context.cookies()).some(
+    (item) => item.name === "jpscents.order-confirmation",
+  );
+  expect(confirmationWasDropped).toBe(true);
+
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Checking payment" })).toBeVisible();
+  const saved = await db.order.findFirstOrThrow({
+    where: { items: { some: { perfumeVariantId: variant.id } } },
+    include: { onlineCheckout: { include: { attempts: true } }, statusEvents: true },
+  });
+  expect(saved.statusEvents).toHaveLength(1);
+  expect(saved.onlineCheckout?.totalMinor).toBe(140_000);
+  expect(saved.onlineCheckout?.attempts).toHaveLength(1);
+  const attempt = saved.onlineCheckout?.attempts[0];
+  expect(Boolean(attempt?.publishedAt)).toBe(true);
+  if (!attempt) {
+    throw new Error("Expected a published synthetic checkout attempt.");
+  }
+
+  await page.route("https://checkout.paystack.com/**", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<h1>Synthetic Paystack checkout</h1>" }),
+  );
+  await page.getByRole("button", { name: "Continue to Paystack" }).click();
+  await expect(page.getByRole("heading", { name: "Synthetic Paystack checkout" })).toBeVisible();
+  await writeFile(
+    setting("JP_E2E_PAYSTACK_STATE"),
+    JSON.stringify({ [attempt.reference]: new Date().toISOString() }),
+  );
+  const callback = `${origin}/checkout/confirm/return?reference=${attempt.reference}`;
+  await page.goto(callback);
+  await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
   expect(await orderCount()).toBe(1);
+  expect(await db.orderStatusEvent.count({ where: { orderId: saved.id, toStatus: "PAID" } })).toBe(
+    1,
+  );
   expect(await db.perfumeVariant.findUniqueOrThrow({ where: { id: variant.id } })).toMatchObject({
     quantity: 0,
   });
@@ -162,7 +226,7 @@ test("guest can retry checkout without a second order and confirmation is privat
 
   const signedOut = await browser.newPage();
   try {
-    await signedOut.goto(`${origin}/checkout/confirm`);
+    await signedOut.goto(callback);
     await expect(
       signedOut.getByRole("heading", { name: /can’t find that order confirmation/ }),
     ).toBeVisible();
@@ -203,6 +267,17 @@ test("Admin magic link allows image upload, stock conflict handling and cancella
   await followMagicLink(page, adminEmail);
   const callbackDestination = new URL(page.url());
   expect(callbackDestination.pathname, "Admin magic link callback destination").toBe("/admin");
+
+  await page.goto("/admin/orders/delivery-rates");
+  await page.getByLabel("Group name").fill("Synthetic South East");
+  await page.getByLabel("Group rate in kobo").fill("25000");
+  await page.getByRole("button", { name: "Save group" }).click();
+  await expect(page.getByRole("status")).toHaveText("Delivery rates saved.");
+  await page.getByLabel("Destination", { exact: true }).selectOption("Anambra");
+  await page.getByLabel("Assigned group").selectOption({ label: "Synthetic South East" });
+  await expect(page.getByText(/Anambra will move from no group/)).toBeVisible();
+  await page.getByRole("button", { name: "Save destination" }).click();
+  await expect(page.getByRole("row", { name: /Anambra/ })).toContainText("₦250");
 
   const editUrl = `/admin/perfumes/${product.id}`;
   await page.goto(editUrl);

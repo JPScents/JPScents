@@ -16,6 +16,7 @@ Apply these conventions to new and materially changed code. A full feature refac
 - **STD-001–009 and STD-018** implement the architecture's ownership and dependency rules through naming, module organisation, type contracts, and reuse. STD-007 preserves transaction cohesion under ARC-10 even when a function exceeds a review threshold.
 - **STD-010–013** apply ARC-01, ARC-03, ARC-08, and INV-01 to route composition, browser state, and the props exposed to the client.
 - **STD-014–017** apply ARC-04–06, ARC-09–11, and INV-01–07 at implementation boundaries. D1 places checkout decoding in the action. D2 keeps Orders in charge of its transaction and Catalogue in charge of stock operations using that transaction. D3 and D4 retain their approved order history and inventory requirements.
+- **ADR-0013 v5** applies STD-014–017 to typed rate edits, private checkout recovery, provider facts and atomic enrolled-order transitions. Apply STD-010–013 to safe guest and staff views. Review scope and approval under STD-025 and GOV-01. [Accepted decision](../architecture/adr/0013-self-serve-guest-checkout.md)
 - **STD-019–025** put VER-01–03 and GOV-01 into practice through outcome-based tests, documentation, and accurate verification reports. The two image exceptions apply solely to the image lint rule under STD-005. All architecture rules and the accessibility requirements of STD-012 still apply.
 
 ## Mandatory conventions
