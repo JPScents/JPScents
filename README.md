@@ -113,6 +113,10 @@ Apply the forward migration before deploying code that reads the new tables. Con
 
 After separate authorization, point Paystack Test at `/api/paystack/webhook` on the approved Dev deployment. Use Vercel Schedules to call `GET /api/cron/payments` every 15 minutes (`*/15 * * * *`). On Hobby, two runs can start nearly 30 minutes apart. Use that gap when testing how long stock stays reserved after the payment deadline. Before opening production checkout, prove that a last-minute bank transfer still confirms with the buyer’s tab closed. [Vercel schedule timing](https://vercel.com/docs/schedules/concepts#jitter)
 
+Save `CRON_SECRET` for the guest-payments Preview branch and build a new Preview. In the Vercel project’s Schedules page, select Preview and `codex/guest-payments`, then enable `reconcile-payments`. Verify a scheduled run and its saved completion in Dev. [Managing Vercel schedules](https://vercel.com/docs/schedules/manage)
+
+A Paystack session timeout of `0` turns off the checkout timer. Keep checkout paused until Paystack confirms the latest time a buyer can get transfer instructions and when the old link stops accepting payment. [Paystack session timeout](https://paystack.com/docs/api/integration/#update-timeout) · [Bank transfer window](https://support.paystack.com/en/articles/2128642)
+
 The deployment operator checks the last saved sweep completion and the oldest unresolved attempt. Payments staff triage unresolved orders after 24 hours. Signed late notices can still queue verification. For recovery after issued payments, pause new sessions and keep verification, expiry and release guards operating while outstanding funds and orders are resolved. Rehearse the previous app against the expanded schema before enrolment.
 
 ## Database and Supabase
