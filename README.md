@@ -130,6 +130,15 @@ npm run db:migrate:status
 npm run db:migrate:deploy
 ```
 
+For the hosted Dev database, set `DIRECT_URL` in your private, ignored `.env.dev.local` using the JPScents Dev session pooler URL. Run the seed or reset command from the repo root.
+
+```bash
+APP_ENV_FILE=.env.dev.local npm run db:seed:dev
+APP_ENV_FILE=.env.dev.local npm run db:reset:dev
+```
+
+Seed adds the sample perfumes and a Lagos delivery rate. Reset clears Dev products, rates and test orders, then reloads the sample data. Both commands check that the connection targets JPScents Dev.
+
 For production, create an ignored `.env.production.local`, verify the selected database, and apply committed migrations deliberately:
 
 ```bash
@@ -159,7 +168,7 @@ Production Supabase must have:
 4. Add only the variables marked for Vercel above.
 5. Deploy from `main`, then verify the public routes, Magic Link callback, Admin image access and a complete order through `/checkout/confirm`.
 
-Do not configure `DIRECT_URL` or `SUPABASE_SECRET_KEY` in Vercel. Preview deployments should not point at the production Supabase project. No `vercel.json` is required.
+Do not configure `DIRECT_URL` or `SUPABASE_SECRET_KEY` in Vercel. Preview deployments should not point at the production Supabase project. The Dev payment schedule is declared for the guest-payments Preview in `vercel.mjs`.
 
 ## Quality commands
 

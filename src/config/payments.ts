@@ -20,7 +20,13 @@ export type PaymentTerms = {
 
 export function paystackKey(mode: PaymentMode) {
   const key = process.env[`PAYSTACK_${mode}_SECRET_KEY`];
-  return key?.startsWith(`sk_${mode.toLowerCase()}_`) ? key : undefined;
+  if (
+    key?.startsWith(`sk_${mode.toLowerCase()}_`) ||
+    (mode === "TEST" && key?.startsWith("rk_test_"))
+  ) {
+    return key;
+  }
+  return undefined;
 }
 
 function positiveInteger(value: string | undefined) {
@@ -110,7 +116,7 @@ export function paystackSigning(mode: PaymentMode) {
   const scheme = process.env[`PAYSTACK_${mode}_WEBHOOK_SCHEME`];
   if (scheme === "legacy") {
     const key = paystackKey(mode);
-    return key ? { scheme, keys: [key] } : null;
+    return key?.startsWith("sk_") ? { scheme, keys: [key] } : null;
   }
   if (scheme === "timestamped") {
     const key = process.env[`PAYSTACK_${mode}_WEBHOOK_SECRET`];

@@ -30,6 +30,8 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:status": "prisma migrate status",
     "db:seed:demo": "prisma db seed",
+    "db:seed:dev": "prisma db seed -- --dev",
+    "db:reset:dev": "prisma db seed -- --dev --reset",
     "admin:provision": "node scripts/provision-admin.mjs",
     "env:check": "node scripts/check-environment.mjs",
     "env:check:production": "node scripts/check-environment.mjs --production",
