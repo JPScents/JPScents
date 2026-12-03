@@ -101,17 +101,17 @@ export async function sweepDuePayments() {
     }
   }
   const attempts = await listDuePaymentReferences(now, 12);
-  for (let i = 0; i < attempts.length; i += 4) {
-    const results = await Promise.allSettled(
-      attempts.slice(i, i + 4).map(({ reference }) => recheckPayment(reference)),
-    );
-    for (const result of results) {
-      if (result.status === "rejected") {
-        failures++;
-      } else if (result.value) {
+  // The runtime pool has one connection. Parallel checks can time out waiting
+  // for each other's transactions when database round trips are slow.
+  for (const { reference } of attempts) {
+    try {
+      const result = await recheckPayment(reference);
+      if (result) {
         checked++;
-        released += Number(result.value.released);
+        released += Number(result.released);
       }
+    } catch {
+      failures++;
     }
   }
   const completedAt = failures ? null : new Date();

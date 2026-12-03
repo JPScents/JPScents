@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout } from "node:timers/promises";
 
 import { PrismaPg } from "@prisma/adapter-pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -261,6 +262,72 @@ describe("PostgreSQL approved acceptance", () => {
       expect(grants.every((grant) => !grant.canRead && !grant.canWrite && grant.secured)).toBe(
         true,
       );
+    }
+  });
+
+  it("confirms every due payment through a slow single-connection pool", async () => {
+    const orders: Awaited<ReturnType<typeof enroll>>[] = [];
+    const charges = new Map<string, object>();
+    for (let i = 0; i < 3; i++) {
+      const order = await enroll();
+      const attempt = await expose(order);
+      const cutoff = await paymentWindow(order);
+      await observer.paymentAttempt.update({
+        where: { id: attempt.id },
+        data: { nextCheckAt: new Date() },
+      });
+      orders.push(order);
+      charges.set(`https://api.paystack.co/transaction/verify/${attempt.reference}`, {
+        reference: attempt.reference,
+        domain: "test",
+        status: "success",
+        amount: 120_000,
+        currency: "NGN",
+        paid_at: cutoff.toISOString(),
+        id: ++providerId,
+      });
+    }
+    const pool = new PrismaPg({ connectionString: cluster!.connectionString, max: 1 });
+    const connect = pool.connect.bind(pool);
+    vi.spyOn(pool, "connect").mockImplementationOnce(async () => {
+      const connection = await connect();
+      const start = connection.startTransaction.bind(connection);
+      vi.spyOn(connection, "startTransaction").mockImplementation(async (level) => {
+        const transaction = await start(level);
+        // Model a slow round trip while the transaction owns the only connection.
+        await setTimeout(400);
+        return transaction;
+      });
+      return connection;
+    });
+    const worker = new PrismaClient({ adapter: pool, transactionOptions: { maxWait: 650 } });
+    const previousClient = clients.app;
+    clients.app = worker;
+    vi.stubEnv("PAYSTACK_TEST_SECRET_KEY", "sk_test_fixture");
+    vi.stubGlobal("fetch", (url: string) => {
+      const data = charges.get(url);
+      return Promise.resolve(Response.json({ status: Boolean(data), data }));
+    });
+    try {
+      expect(await sweepDuePayments()).toMatchObject({
+        checked: orders.length,
+        failures: 0,
+        completedAt: expect.any(String),
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      clients.app = previousClient;
+      await worker.$disconnect();
+    }
+    for (const order of orders) {
+      const saved = await observer.order.findUniqueOrThrow({
+        where: { id: order.orderId },
+        include: { statusEvents: { where: { toStatus: "PAID" } } },
+      });
+      expect(saved.status).toBe("PAID");
+      expect(saved.statusEvents).toHaveLength(1);
+      expect(await stock(order.variantId)).toBe(1);
     }
   });
 
