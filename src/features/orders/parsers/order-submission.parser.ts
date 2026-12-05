@@ -61,15 +61,20 @@ export function parseOnlineConsent(raw: unknown) {
   if (!raw || typeof raw !== "object") {
     return null;
   }
-  const { fingerprint, after } = raw as { fingerprint?: unknown; after?: unknown };
+  const { fingerprint, after, pendingReference } = raw as {
+    fingerprint?: unknown;
+    after?: unknown;
+    pendingReference?: unknown;
+  };
   if (
     typeof fingerprint !== "string" ||
     !/^[0-9a-f]{64}$/.test(fingerprint) ||
-    (after !== undefined && !isOrderReference(after))
+    (after !== undefined && !isOrderReference(after)) ||
+    (pendingReference !== undefined && (!isOrderReference(pendingReference) || after !== undefined))
   ) {
     return null;
   }
-  return { fingerprint, after };
+  return { fingerprint, after, pendingReference };
 }
 
 export function isOrderReference(value: unknown): value is string {

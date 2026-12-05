@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   getCurrentAdmin: vi.fn(),
   createOrder: vi.fn(),
   createOnlineOrder: vi.fn(),
+  checkPreviousCheckout: vi.fn(),
   startOrResumePayment: vi.fn(),
   updateOrderStatus: vi.fn(),
   cancelOrder: vi.fn(),
@@ -16,6 +17,10 @@ vi.mock("@/lib/auth/admin", () => ({ getCurrentAdmin: mocks.getCurrentAdmin }));
 vi.mock("@/features/orders/services/order.service", () => ({
   createOrder: mocks.createOrder,
   createOnlineOrder: mocks.createOnlineOrder,
+}));
+vi.mock("@/features/orders/services/private-checkout.service", () => ({
+  checkPreviousCheckout: mocks.checkPreviousCheckout,
+  getPrivateCheckout: vi.fn(),
 }));
 vi.mock("@/features/orders/services/online-payment.service", () => ({
   startOrResumePayment: mocks.startOrResumePayment,
@@ -176,6 +181,25 @@ describe("online admission boundary", () => {
       error: expect.stringContaining("paused"),
     });
     expect(mocks.createOnlineOrder).not.toHaveBeenCalled();
+  });
+
+  it("returns a newly verified earlier payment without starting a second one", async () => {
+    const reference = "JP-ABCDEFG";
+    mocks.cookies.get.mockReturnValue({ value: "b".repeat(43) });
+    mocks.checkPreviousCheckout.mockResolvedValue({ reference, status: "PAID" });
+
+    await expect(
+      submitOrder(
+        lines,
+        { ...buyer, email: "buyer@example.test" },
+        {
+          ...consent,
+          pendingReference: reference,
+        },
+      ),
+    ).resolves.toEqual({ paymentIssue: { reference, paid: true } });
+    expect(mocks.createOnlineOrder).not.toHaveBeenCalled();
+    expect(mocks.startOrResumePayment).not.toHaveBeenCalled();
   });
 
   it("persists acknowledgement access and omits the private token from success", async () => {

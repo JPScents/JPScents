@@ -213,14 +213,21 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   }
 
   const callback = `${origin}/checkout/confirm/return?reference=${attempt.reference}`;
+  const orderStatus = page.getByRole("link", { name: "View order status" });
+  await expect(orderStatus).toHaveCount(0);
+  await pay.click();
+  await expect(orderStatus).toBeVisible();
+  const recoveryUrl = await orderStatus.getAttribute("href");
+  if (!recoveryUrl) {
+    throw new Error("Expected the originating browser's order recovery link.");
+  }
   const recoveryTab = await context.newPage();
   try {
-    await recoveryTab.goto("/checkout");
-    await expect(recoveryTab).toHaveURL(`${origin}/checkout`);
+    await recoveryTab.goto(recoveryUrl);
     await recoveryTab.route("https://checkout.paystack.com/**", (route) =>
       route.fulfill({ contentType: "text/html", body: "<h1>Synthetic Paystack checkout</h1>" }),
     );
-    await recoveryTab.getByRole("button", { name: "Resume previous payment" }).click();
+    await recoveryTab.getByRole("button", { name: "Continue to Paystack" }).click();
     await expect(
       recoveryTab.getByRole("heading", { name: "Synthetic Paystack checkout" }),
     ).toBeVisible();
@@ -238,7 +245,7 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   await pay.click();
   await expect(page.getByText("Payment is confirmed for the previous order.")).toBeVisible();
   await expect(page).toHaveURL(`${origin}/checkout`);
-  await expect(page.getByRole("link", { name: "View previous order" })).toBeVisible();
+  await expect(orderStatus).toBeVisible();
   await expect(pay).toHaveCount(0);
   expect(await orderCount()).toBe(1);
   expect(await db.orderStatusEvent.count({ where: { orderId: saved.id, toStatus: "PAID" } })).toBe(
@@ -261,7 +268,7 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   }
 });
 
-test("an expired payment stays inline while the guest prepares a new cart", async ({ page }) => {
+test("Pay checks an expired payment automatically before starting a new one", async ({ page }) => {
   const previous = await perfume("expired-checkout", 1, "Previous perfume");
   const current = await perfume("replacement-checkout", 1, "Current perfume");
   const [variant] = previous.variants;
@@ -288,6 +295,11 @@ test("an expired payment stays inline while the guest prepares a new cart", asyn
   const saved = await db.order.findFirstOrThrow({
     where: { items: { some: { perfumeVariantId: variant.id } } },
   });
+  await page.goto("/checkout");
+  await expect(page.getByRole("link", { name: "View order status" })).toHaveAttribute(
+    "href",
+    `/checkout/confirm/recover?order=${saved.reference}`,
+  );
   expect(await db.perfumeVariant.findUniqueOrThrow({ where: { id: variant.id } })).toMatchObject({
     quantity: 0,
   });
@@ -319,26 +331,37 @@ test("an expired payment stays inline while the guest prepares a new cart", asyn
   const summary = page.getByRole("region", { name: "Order summary" });
   await expect(summary).toContainText("Current perfume");
   await expect(summary).not.toContainText("Previous perfume");
+  const orderStatus = page.getByRole("link", { name: "View order status" });
+  await expect(orderStatus).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Pay", exact: true })).toBeVisible();
   await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
+  await fillGuestCheckout(page);
   await page.getByLabel("Delivery address").fill("2 Synthetic Street");
-  const checkStatus = page.getByRole("button", { name: "Check payment status" });
-  await expect(checkStatus).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Pay\b/ })).toHaveCount(0);
+  const pay = page.getByRole("button", { name: /^Pay / });
+  await expect(pay).toBeEnabled();
+  await expect(orderStatus).toHaveCount(0);
+  await pay.click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "We couldn’t confirm your earlier payment" }),
+  ).toBeVisible();
+  await expect(orderStatus).toBeVisible();
+  await expect(page).toHaveURL(`${origin}/checkout`);
+  await expect(page.getByLabel("Delivery address")).toHaveValue("2 Synthetic Street");
+  await expect(summary).toContainText("Current perfume");
+  const replacementOrders = () =>
+    db.order.count({ where: { items: { some: { perfumeVariantId: current.variants[0].id } } } });
+  expect(await replacementOrders()).toBe(0);
 
   await db.paymentAttempt.updateMany({
     where: { orderId: saved.id },
     data: { nextCheckAt: new Date(now - 1_000) },
   });
-  await checkStatus.click();
-  await expect(page.getByRole("button", { name: /^Pay / })).toBeEnabled();
-  await expect(page).toHaveURL(`${origin}/checkout`);
-  await expect(page.getByLabel("Delivery address")).toHaveValue("2 Synthetic Street");
-  await expect(summary).toContainText("Current perfume");
-  expect(
-    await db.order.count({
-      where: { items: { some: { perfumeVariantId: current.variants[0].id } } },
-    }),
-  ).toBe(0);
+  await pay.click();
+  await expect(page.getByRole("heading", { name: "Synthetic Paystack checkout" })).toBeVisible();
+  expect(await replacementOrders()).toBe(1);
+  expect(await db.paymentAttempt.findFirstOrThrow({ where: { orderId: saved.id } })).toMatchObject({
+    closedAt: expect.any(Date),
+  });
 });
 
 test("Admin magic link allows image upload, stock conflict handling and cancellation", async ({

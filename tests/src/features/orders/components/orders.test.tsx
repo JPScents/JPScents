@@ -181,7 +181,7 @@ describe("order presentations", () => {
     expect(screen.getByRole("textbox", { name: /City name/ })).toHaveValue("");
   });
 
-  it("shows the cart and keeps entered details when an earlier payment blocks Pay", async () => {
+  it("shows Pay and the current cart without surfacing payment history before submit", async () => {
     const { promise, resolve } = Promise.withResolvers<CheckoutEntry>();
     await act(async () => {
       render(<Checkout {...manualCheckout} mode="online" entry={promise} />);
@@ -192,11 +192,13 @@ describe("order presentations", () => {
     expect(screen.getByRole("region", { name: "Order summary" })).toHaveTextContent("Quiet Fig");
 
     await act(async () => {
-      resolve({ previousPayment: { reference: "JP-ABCDEFG", canResume: false } });
+      resolve({ pendingReference: "JP-ABCDEFG" });
     });
-    expect(await screen.findByRole("button", { name: "Check payment status" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Pay" })).toBeVisible();
     expect(name).toHaveValue("Ada");
-    expect(screen.queryByRole("button", { name: /^Pay\b/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View order status" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check payment status" })).not.toBeInTheDocument();
+    expect(mocks.submitOrder).not.toHaveBeenCalled();
   });
 
   it("renders privacy-safe recovery and disables an invalid WhatsApp handoff", () => {

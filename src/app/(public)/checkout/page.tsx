@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 
-import { CheckoutPayment } from "@/features/orders/client";
+import { PendingCheckoutStatusLink } from "@/features/orders/client";
 import { currentCheckoutMode, getCheckoutEntry, isOrderReference } from "@/features/orders/server";
 
 import { Checkout } from "./_components/Checkout";
@@ -39,9 +40,9 @@ export default async function CheckoutPage({
               Contact JPScents on WhatsApp
             </a>
           ) : null}
-        </div>
-        <div className="mt-5">
-          <CheckoutPayment entry={entry} />
+          <Suspense fallback={null}>
+            <PendingCheckoutStatusLink entry={entry} />
+          </Suspense>
         </div>
       </section>
     );

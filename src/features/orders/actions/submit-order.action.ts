@@ -1,6 +1,7 @@
 "use server";
 
 import { checkoutModeSetting, readPaymentTerms } from "@/config/payments";
+import type { OrderStatus } from "@/db/generated/client";
 
 import { parseCheckoutInput } from "../parsers/checkout.parser";
 import {
@@ -12,8 +13,20 @@ import { readCheckoutBrowser } from "../server/checkout-cookie";
 import { writeConfirmationCookie } from "../server/confirmation-cookie";
 import { startOrResumePayment } from "../services/online-payment.service";
 import { createOnlineOrder, createOrder } from "../services/order.service";
-import { getPrivateCheckout } from "../services/private-checkout.service";
+import { checkPreviousCheckout, getPrivateCheckout } from "../services/private-checkout.service";
+import type { CheckoutPaymentIssue } from "../types/checkout.types";
 import { canRestartOnlineOrder, canShopAgain } from "../utils/payment-policy";
+
+function earlierPayment(order: { reference: string; status: OrderStatus }): {
+  paymentIssue: CheckoutPaymentIssue;
+} {
+  return {
+    paymentIssue: {
+      reference: order.reference,
+      paid: order.status === "PAID" || order.status === "DELIVERED",
+    },
+  };
+}
 
 async function submitManualOrder(lines: unknown, checkout: unknown, key: unknown) {
   const parsed = parseOrderSubmission(lines, checkout, key);
@@ -37,7 +50,7 @@ export async function submitOrder(lines: unknown, checkout: unknown, consent: un
   if (checkoutModeSetting() === "manual") {
     const previous = await getPrivateCheckout();
     if (previous && !canShopAgain(previous) && !canRestartOnlineOrder(previous)) {
-      return { error: "Open your online order status from Checkout." };
+      return earlierPayment(previous);
     }
     return await submitManualOrder(lines, checkout, consent);
   }
@@ -59,7 +72,24 @@ export async function submitOrder(lines: unknown, checkout: unknown, consent: un
   if (!input.email) {
     return { errors: { email: "Enter the email address for your payment receipt." } };
   }
-  const result = await createOnlineOrder(cart, input, { ...accepted, browserHash, terms });
+  let { after } = accepted;
+  if (accepted.pendingReference) {
+    const previous = await checkPreviousCheckout(browserHash, accepted.pendingReference);
+    if (!previous) {
+      return { error: "Checkout has changed. Refresh the page and try again." };
+    }
+    if (!canRestartOnlineOrder(previous)) {
+      return earlierPayment(previous);
+    }
+    after = previous.reference;
+  }
+
+  const result = await createOnlineOrder(cart, input, {
+    fingerprint: accepted.fingerprint,
+    after,
+    browserHash,
+    terms,
+  });
   if (!("saved" in result) || !result.saved) {
     if ("quoteChanged" in result && result.quoteChanged) {
       return { quoteChanged: result.quoteChanged };
@@ -67,11 +97,12 @@ export async function submitOrder(lines: unknown, checkout: unknown, consent: un
     return { error: "error" in result ? result.error : "Unable to place this order." };
   }
 
+  if (result.duplicate) {
+    return earlierPayment(result.saved);
+  }
+
   const { id, reference, confirmationToken } = result.saved;
   await writeConfirmationCookie(confirmationToken);
-  if (result.duplicate) {
-    return { recovered: reference };
-  }
   try {
     const url = await startOrResumePayment(id, browserHash);
     return { reference, paymentUrl: url };

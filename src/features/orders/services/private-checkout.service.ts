@@ -2,11 +2,12 @@ import "server-only";
 
 import { checkoutModeSetting, readPaymentTerms } from "@/config/payments";
 
-import { toOnlineStatus } from "../mappers/order.mapper";
 import { findPrivateCheckout } from "../repositories/online-checkout.repository";
+import { releaseOnlineHold } from "../repositories/online-order-lifecycle.repository";
 import { readCheckoutBrowser } from "../server/checkout-cookie";
 import type { CheckoutEntry, CheckoutMode } from "../types/checkout.types";
-import { canShopAgain } from "../utils/payment-policy";
+import { canRestartOnlineOrder, canShopAgain } from "../utils/payment-policy";
+import { recheckPayment } from "./online-payment.service";
 
 export function currentCheckoutMode(): CheckoutMode {
   if (readPaymentTerms()) {
@@ -26,19 +27,36 @@ export async function getCheckoutEntry(restartFrom?: string): Promise<CheckoutEn
     if (!current) {
       return {};
     }
-    const status = toOnlineStatus(current, new Date());
-    const canRestart = status?.canRestart === true;
+    const canRestart = canRestartOnlineOrder(current);
     if (canRestart || canShopAgain(current)) {
       return {
-        previousOrder: { reference: current.reference, paid: !canRestart },
+        after: current.reference,
         restartItems: canRestart && restartFrom === current.reference ? current.items : undefined,
       };
     }
-    return {
-      previousPayment: { reference: current.reference, canResume: status?.canResume === true },
-    };
+    return { pendingReference: current.reference };
   } catch {
     console.error("[orders] previous checkout lookup failed");
     return { unavailable: true };
   }
+}
+
+export async function checkPreviousCheckout(browserHash: string, reference: string) {
+  const previous = await findPrivateCheckout(browserHash, reference);
+  if (!previous || canRestartOnlineOrder(previous) || canShopAgain(previous)) {
+    return previous;
+  }
+
+  try {
+    const attempt = previous.onlineCheckout?.attempts.find((entry) => !entry.retiredAt);
+    if (attempt?.publishedAt) {
+      await recheckPayment(attempt.reference);
+    } else if (previous.status === "AWAITING_PAYMENT") {
+      await releaseOnlineHold(previous.id);
+    }
+  } catch {
+    console.error("[orders] previous payment verification failed");
+  }
+
+  return await findPrivateCheckout(browserHash, reference);
 }

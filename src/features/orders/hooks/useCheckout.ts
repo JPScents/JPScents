@@ -9,14 +9,19 @@ import { quoteCheckout } from "../actions/quote-checkout.action";
 import { submitOrder } from "../actions/submit-order.action";
 import { nigeriaLocations } from "../constants/nigeria-locations";
 import type { CheckoutCart, CheckoutForm } from "../types";
-import type { CheckoutEntry, CheckoutMode, CheckoutQuote } from "../types/checkout.types";
+import type {
+  CheckoutEntry,
+  CheckoutMode,
+  CheckoutPaymentIssue,
+  CheckoutQuote,
+} from "../types/checkout.types";
 import { isNigerianState } from "../validators/delivery-location.validator";
 
 export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promise<CheckoutEntry>) {
   const router = useRouter();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
-  const [recovered, setRecovered] = useState<string>();
+  const [paymentIssue, setPaymentIssue] = useState<CheckoutPaymentIssue>();
   const [pending, start] = useTransition();
   const submissionKey = useRef<string | null>(null);
   const submitting = useRef(false);
@@ -80,24 +85,37 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promi
     : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (submitting.current || mode === "paused" || (mode === "online" && !quote)) {
+    if (
+      submitting.current ||
+      paymentIssue?.paid ||
+      mode === "paused" ||
+      (mode === "online" && !quote)
+    ) {
       return;
     }
     submitting.current = true;
     submissionKey.current ??= crypto.randomUUID();
     const key = submissionKey.current;
     setMessage("");
+    setPaymentIssue(undefined);
     start(async () => {
       try {
-        const { previousOrder, previousPayment, unavailable } = await entry;
-        const recoveredPaid = previousOrder?.paid && previousOrder.reference === recovered;
-        if (previousPayment || unavailable || recoveredPaid) {
+        const { after, pendingReference, unavailable } = await entry;
+        if (unavailable) {
+          setMessage("We could not start checkout. Refresh the page and try again.");
           return;
         }
+        const pendingOrder = paymentIssue?.reference ?? pendingReference;
         const result = await submitOrder(
           cart.items,
           form,
-          quote ? { fingerprint: quote.fingerprint, after: previousOrder?.reference } : key,
+          quote
+            ? {
+                fingerprint: quote.fingerprint,
+                after: pendingOrder ? undefined : after,
+                pendingReference: pendingOrder,
+              }
+            : key,
         );
         if ("quoteChanged" in result && result.quoteChanged) {
           setErrors({});
@@ -116,13 +134,12 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promi
           setMessage(result.error ?? "Unable to place this order.");
           if (mode === "online") {
             retryQuote((version) => version + 1);
-            router.refresh();
           }
           return;
         }
-        if ("recovered" in result && result.recovered) {
-          setRecovered(result.recovered);
-          router.refresh();
+        if ("paymentIssue" in result && result.paymentIssue) {
+          setErrors({});
+          setPaymentIssue(result.paymentIssue);
           return;
         }
         cart.clearCart();
@@ -142,7 +159,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promi
     form,
     errors,
     message,
-    recovered,
+    paymentIssue,
     pending,
     cities,
     update,

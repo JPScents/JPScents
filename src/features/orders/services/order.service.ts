@@ -125,6 +125,7 @@ export async function createOnlineOrder(
       saved: {
         id: result.order.id,
         reference: result.order.reference,
+        status: result.order.status,
         confirmationToken: result.order.confirmationToken,
       },
     } as const;

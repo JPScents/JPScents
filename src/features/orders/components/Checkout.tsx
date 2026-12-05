@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Suspense, use } from "react";
 
 import { siteConfig } from "@/config/site";
 import { formatNairaFromMinor } from "@/shared/utils/format-naira";
@@ -13,8 +14,24 @@ import {
   nigeriaStates,
   OTHER_CITY_VALUE,
 } from "../constants/nigeria-locations";
-import { CheckoutPayment } from "./CheckoutPayment";
 import { OrderSummary } from "./OrderSummary";
+
+function OrderStatusLink({ reference }: { reference: string }) {
+  return (
+    <Link
+      href={`${siteConfig.routes.checkoutConfirmation}/recover?order=${reference}`}
+      prefetch={false}
+      className="underline"
+    >
+      View order status
+    </Link>
+  );
+}
+
+export function PendingCheckoutStatusLink({ entry }: { entry: Promise<CheckoutEntry> }) {
+  const { pendingReference } = use(entry);
+  return pendingReference ? <OrderStatusLink reference={pendingReference} /> : null;
+}
 
 function Fields({
   form,
@@ -90,7 +107,7 @@ export function Checkout({
     form,
     errors,
     message,
-    recovered,
+    paymentIssue,
     pending,
     cities,
     update,
@@ -102,6 +119,13 @@ export function Checkout({
     retryQuote,
   } = useCheckout(cart, mode, entry);
   const online = mode === "online";
+  let submitLabel = "Place order";
+  if (online) {
+    submitLabel = quote ? `Pay ${formatNairaFromMinor(quote.totalMinor)}` : "Pay";
+  }
+  if (pending) {
+    submitLabel = online ? "Starting payment…" : "Saving order…";
+  }
   if (!cart.items.length || cart.hasInvalidLines) {
     return (
       <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
@@ -115,9 +139,13 @@ export function Checkout({
         >
           Return to Cart
         </Link>
-        <div className="mt-4">
-          <CheckoutPayment entry={entry} />
-        </div>
+        {!cart.items.length ? (
+          <div className="mt-4 text-sm">
+            <Suspense fallback={null}>
+              <PendingCheckoutStatusLink entry={entry} />
+            </Suspense>
+          </div>
+        ) : null}
       </section>
     );
   }
@@ -308,20 +336,24 @@ export function Checkout({
               {message}
             </p>
           ) : null}
-          <CheckoutPayment entry={entry} recovered={recovered}>
+          {paymentIssue ? (
+            <div className="space-y-2 text-sm">
+              <p role="alert">
+                {paymentIssue.paid
+                  ? "Payment is confirmed for the previous order."
+                  : "We couldn’t confirm your earlier payment. Your cart is saved."}
+              </p>
+              <OrderStatusLink reference={paymentIssue.reference} />
+            </div>
+          ) : null}
+          {!paymentIssue?.paid ? (
             <button
               disabled={pending || mode === "paused" || (online && !quote)}
               className="h-14 w-full bg-jp-text-primary text-sm font-bold uppercase tracking-[.08em] text-jp-surface disabled:opacity-50"
             >
-              {pending
-                ? "Saving order…"
-                : online
-                  ? quote
-                    ? `Pay ${formatNairaFromMinor(quote.totalMinor)}`
-                    : "Pay"
-                  : "Place order"}
+              {submitLabel}
             </button>
-          </CheckoutPayment>
+          ) : null}
           <div className="flex justify-between gap-4 text-xs text-jp-text-secondary">
             <Link href={siteConfig.routes.cart}>← Return to Cart</Link>
             {online ? <span>Secure payment on Paystack</span> : null}
