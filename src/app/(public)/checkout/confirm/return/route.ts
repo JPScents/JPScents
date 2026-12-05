@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
 import {
-  getPrivateCheckout,
+  getPrivateCheckoutByPayment,
   recheckPayment,
   writeConfirmationCookie,
 } from "@/features/orders/server";
@@ -14,11 +14,8 @@ export async function GET(request: Request) {
   if (!isPaystackReference(reference) || (alternate !== null && alternate !== reference)) {
     redirect("/checkout/confirm?restored=1&unavailable=1");
   }
-  const order = await getPrivateCheckout();
-  const matches = order?.onlineCheckout?.attempts.some(
-    (attempt) => attempt.reference === reference && attempt.publishedAt && !attempt.retiredAt,
-  );
-  if (!order || !matches) {
+  const order = await getPrivateCheckoutByPayment(reference);
+  if (!order) {
     redirect("/checkout/confirm?restored=1&unavailable=1");
   }
   try {

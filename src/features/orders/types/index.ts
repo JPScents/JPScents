@@ -95,6 +95,7 @@ export type CheckoutForm = Required<CheckoutInput> & { customCity: string };
 
 export type CheckoutCart = {
   items: OrderCartLine[];
+  purchaseId?: string;
   lines: Array<{
     perfumeVariantId: string;
     requestedQuantity: number;
@@ -107,5 +108,5 @@ export type CheckoutCart = {
   }>;
   subtotalMinor: number;
   hasInvalidLines: boolean;
-  clearCart: () => void;
+  clearCart: (purchasedItems: OrderCartLine[]) => void;
 };

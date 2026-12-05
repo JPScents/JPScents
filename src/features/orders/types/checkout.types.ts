@@ -36,10 +36,8 @@ export type DeliveryRateChange =
 export type CheckoutMode = "manual" | "online" | "paused";
 
 export type CheckoutEntry = {
-  after?: string;
   pendingReference?: string;
-  restartItems?: OrderCartLine[];
-  unavailable?: true;
+  restart?: { items: OrderCartLine[]; purchaseId?: string };
 };
 
 export type CheckoutPaymentIssue = { reference: string; paid: boolean };

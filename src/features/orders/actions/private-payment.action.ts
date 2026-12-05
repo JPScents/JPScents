@@ -1,10 +1,24 @@
 "use server";
 
-import { isOrderReference } from "../parsers/order-submission.parser";
+import {
+  isCheckoutPurchaseId,
+  isOrderReference,
+  parseCheckoutLines,
+} from "../parsers/order-submission.parser";
 import { findPrivateCheckout } from "../repositories/online-checkout.repository";
 import { readCheckoutBrowser } from "../server/checkout-cookie";
 import { writeConfirmationCookie } from "../server/confirmation-cookie";
 import { recheckPayment, startOrResumePayment } from "../services/online-payment.service";
+import { getPreviousPurchase } from "../services/private-checkout.service";
+
+export async function getPurchaseStatus(lines: unknown, purchaseId?: unknown) {
+  const cart = parseCheckoutLines(lines);
+  if (!cart || (purchaseId !== undefined && !isCheckoutPurchaseId(purchaseId))) {
+    return undefined;
+  }
+  const order = await getPreviousPurchase(cart, purchaseId?.toLowerCase());
+  return order?.reference;
+}
 
 export async function refreshPrivatePayment(reference: unknown) {
   const hash = await readCheckoutBrowser();
@@ -33,9 +47,9 @@ export async function resumePrivatePayment(reference: unknown) {
   if (!hash || !isOrderReference(reference)) {
     return { error: "Order status is available from the browser that placed it." };
   }
-  const order = await findPrivateCheckout(hash);
-  if (!order || order.reference !== reference) {
-    return { error: "Open the current order status from Checkout." };
+  const order = await findPrivateCheckout(hash, reference);
+  if (!order) {
+    return { error: "Order status is available from the browser that placed it." };
   }
   try {
     await writeConfirmationCookie(order.confirmationToken);

@@ -2,9 +2,15 @@ import "server-only";
 
 import { checkoutModeSetting, readPaymentTerms } from "@/config/payments";
 
-import { findPrivateCheckout } from "../repositories/online-checkout.repository";
+import {
+  checkoutPurchaseId,
+  findPrivateCheckout,
+  findPrivateCheckoutByPayment,
+  findPurchaseCheckout,
+} from "../repositories/online-checkout.repository";
 import { releaseOnlineHold } from "../repositories/online-order-lifecycle.repository";
 import { readCheckoutBrowser } from "../server/checkout-cookie";
+import type { OrderCartLine } from "../types";
 import type { CheckoutEntry, CheckoutMode } from "../types/checkout.types";
 import { canRestartOnlineOrder, canShopAgain } from "../utils/payment-policy";
 import { recheckPayment } from "./online-payment.service";
@@ -21,23 +27,39 @@ export async function getPrivateCheckout(reference?: string) {
   return hash ? await findPrivateCheckout(hash, reference) : null;
 }
 
+export async function getPrivateCheckoutByPayment(reference: string) {
+  const hash = await readCheckoutBrowser();
+  return hash ? await findPrivateCheckoutByPayment(hash, reference) : null;
+}
+
+export async function getPreviousPurchase(lines: OrderCartLine[], purchaseId?: string) {
+  const hash = await readCheckoutBrowser();
+  return hash ? await findPurchaseCheckout(hash, lines, purchaseId) : null;
+}
+
 export async function getCheckoutEntry(restartFrom?: string): Promise<CheckoutEntry> {
   try {
-    const current = await getPrivateCheckout();
+    const current = await getPrivateCheckout(restartFrom);
     if (!current) {
       return {};
     }
-    const canRestart = canRestartOnlineOrder(current);
-    if (canRestart || canShopAgain(current)) {
-      return {
-        after: current.reference,
-        restartItems: canRestart && restartFrom === current.reference ? current.items : undefined,
-      };
+    if (canRestartOnlineOrder(current)) {
+      return restartFrom
+        ? {
+            restart: {
+              items: current.items,
+              purchaseId: checkoutPurchaseId(current.submissionKey),
+            },
+          }
+        : {};
     }
-    return { pendingReference: current.reference };
+    if (!canShopAgain(current)) {
+      return { pendingReference: current.reference };
+    }
+    return {};
   } catch {
     console.error("[orders] previous checkout lookup failed");
-    return { unavailable: true };
+    return {};
   }
 }
 

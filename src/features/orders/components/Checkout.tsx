@@ -108,6 +108,7 @@ export function Checkout({
     errors,
     message,
     paymentIssue,
+    unavailableReference,
     pending,
     cities,
     update,
@@ -117,7 +118,7 @@ export function Checkout({
     quoteError,
     quotePending,
     retryQuote,
-  } = useCheckout(cart, mode, entry);
+  } = useCheckout(cart, mode);
   const online = mode === "online";
   let submitLabel = "Place order";
   if (online) {
@@ -139,6 +140,11 @@ export function Checkout({
         >
           Return to Cart
         </Link>
+        {unavailableReference ? (
+          <div className="mt-4 text-sm">
+            <OrderStatusLink reference={unavailableReference} />
+          </div>
+        ) : null}
         {!cart.items.length ? (
           <div className="mt-4 text-sm">
             <Suspense fallback={null}>
@@ -340,8 +346,8 @@ export function Checkout({
             <div className="space-y-2 text-sm">
               <p role="alert">
                 {paymentIssue.paid
-                  ? "Payment is confirmed for the previous order."
-                  : "We couldn’t confirm your earlier payment. Your cart is saved."}
+                  ? "This order is already paid."
+                  : "We couldn’t confirm payment for this order yet. Your cart is saved."}
               </p>
               <OrderStatusLink reference={paymentIssue.reference} />
             </div>

@@ -142,6 +142,7 @@ describe("order presentations", () => {
       mocks.cart.items,
       expect.objectContaining({ customerName: "Ada" }),
       key,
+      undefined,
     ]);
     expect(mocks.clearCart).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole("button", { name: "Place order" })).toBeEnabled());

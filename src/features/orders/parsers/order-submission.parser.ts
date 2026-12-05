@@ -57,24 +57,16 @@ export function parseOrderSubmission(
   return { lines, input, submissionKey } as const;
 }
 
-export function parseOnlineConsent(raw: unknown) {
+export function parseQuoteFingerprint(raw: unknown) {
   if (!raw || typeof raw !== "object") {
     return null;
   }
-  const { fingerprint, after, pendingReference } = raw as {
-    fingerprint?: unknown;
-    after?: unknown;
-    pendingReference?: unknown;
-  };
-  if (
-    typeof fingerprint !== "string" ||
-    !/^[0-9a-f]{64}$/.test(fingerprint) ||
-    (after !== undefined && !isOrderReference(after)) ||
-    (pendingReference !== undefined && (!isOrderReference(pendingReference) || after !== undefined))
-  ) {
-    return null;
-  }
-  return { fingerprint, after, pendingReference };
+  const { fingerprint } = raw as { fingerprint?: unknown };
+  return typeof fingerprint === "string" && /^[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : null;
+}
+
+export function isCheckoutPurchaseId(value: unknown): value is string {
+  return typeof value === "string" && UUID.test(value);
 }
 
 export function isOrderReference(value: unknown): value is string {

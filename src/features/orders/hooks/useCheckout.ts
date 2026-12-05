@@ -5,23 +5,26 @@ import { useEffect, useRef, useState, useTransition, type FormEvent } from "reac
 
 import { siteConfig } from "@/config/site";
 
+import { getPurchaseStatus } from "../actions/private-payment.action";
 import { quoteCheckout } from "../actions/quote-checkout.action";
 import { submitOrder } from "../actions/submit-order.action";
 import { nigeriaLocations } from "../constants/nigeria-locations";
 import type { CheckoutCart, CheckoutForm } from "../types";
-import type {
-  CheckoutEntry,
-  CheckoutMode,
-  CheckoutPaymentIssue,
-  CheckoutQuote,
-} from "../types/checkout.types";
+import type { CheckoutMode, CheckoutPaymentIssue, CheckoutQuote } from "../types/checkout.types";
 import { isNigerianState } from "../validators/delivery-location.validator";
 
-export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promise<CheckoutEntry>) {
+export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   const router = useRouter();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
-  const [paymentIssue, setPaymentIssue] = useState<CheckoutPaymentIssue>();
+  const [payment, setPayment] = useState<{
+    items: CheckoutCart["items"];
+    issue: CheckoutPaymentIssue;
+  }>();
+  const [unavailablePurchase, setUnavailablePurchase] = useState<{
+    items: CheckoutCart["items"];
+    reference: string;
+  }>();
   const [pending, start] = useTransition();
   const submissionKey = useRef<string | null>(null);
   const submitting = useRef(false);
@@ -41,8 +44,27 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promi
     error?: string;
   }>();
   const [quoteVersion, retryQuote] = useState(0);
-  const { items } = cart;
-  const quoteKey = JSON.stringify([form.deliveryState, items, quoteVersion]);
+  const { items, purchaseId, hasInvalidLines } = cart;
+  const paymentIssue = payment?.items === items ? payment.issue : undefined;
+  const unavailableReference =
+    unavailablePurchase?.items === items ? unavailablePurchase.reference : undefined;
+  useEffect(() => {
+    if (!hasInvalidLines || !items.length) {
+      return;
+    }
+    let current = true;
+    void getPurchaseStatus(items, purchaseId)
+      .then((reference) => {
+        if (current && reference) {
+          setUnavailablePurchase({ items, reference });
+        }
+      })
+      .catch(() => console.error("[orders] checkout recovery lookup failed"));
+    return () => {
+      current = false;
+    };
+  }, [hasInvalidLines, items, purchaseId]);
+  const quoteKey = JSON.stringify([form.deliveryState, items, purchaseId, quoteVersion]);
   const shouldQuote = mode === "online" && isNigerianState(form.deliveryState) && items.length > 0;
   useEffect(() => {
     if (!shouldQuote) {
@@ -52,7 +74,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promi
     // Await cookie delivery before another tab can start its first quote.
     const request = navigator.locks
       ? navigator.locks.request("jpscents-checkout-quote", () =>
-          quoteCheckout(form.deliveryState, items),
+          quoteCheckout(form.deliveryState, items, purchaseId),
         )
       : Promise.resolve({
           error: "Use a current browser to open online checkout, or contact JPScents.",
@@ -71,7 +93,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promi
     return () => {
       current = false;
     };
-  }, [form.deliveryState, items, quoteKey, shouldQuote]);
+  }, [form.deliveryState, items, purchaseId, quoteKey, shouldQuote]);
   const quote = quoteState?.key === quoteKey ? quoteState.quote : undefined;
   const quoteError = quoteState?.key === quoteKey ? quoteState.error : undefined;
   const quotePending = shouldQuote && quoteState?.key !== quoteKey;
@@ -94,29 +116,14 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promi
       return;
     }
     submitting.current = true;
-    submissionKey.current ??= crypto.randomUUID();
-    const key = submissionKey.current;
+    const consent = quote
+      ? { fingerprint: quote.fingerprint }
+      : (submissionKey.current ??= crypto.randomUUID());
     setMessage("");
-    setPaymentIssue(undefined);
+    setPayment(undefined);
     start(async () => {
       try {
-        const { after, pendingReference, unavailable } = await entry;
-        if (unavailable) {
-          setMessage("We could not start checkout. Refresh the page and try again.");
-          return;
-        }
-        const pendingOrder = paymentIssue?.reference ?? pendingReference;
-        const result = await submitOrder(
-          cart.items,
-          form,
-          quote
-            ? {
-                fingerprint: quote.fingerprint,
-                after: pendingOrder ? undefined : after,
-                pendingReference: pendingOrder,
-              }
-            : key,
-        );
+        const result = await submitOrder(items, form, consent, purchaseId);
         if ("quoteChanged" in result && result.quoteChanged) {
           setErrors({});
           setQuoteState({ key: quoteKey, quote: result.quoteChanged });
@@ -139,15 +146,23 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promi
         }
         if ("paymentIssue" in result && result.paymentIssue) {
           setErrors({});
-          setPaymentIssue(result.paymentIssue);
+          setPayment({ items, issue: result.paymentIssue });
           return;
         }
-        cart.clearCart();
+        let reference = "reference" in result ? result.reference : undefined;
+        if (!reference && "order" in result) {
+          reference = result.order?.reference;
+        }
+        if (!reference) {
+          setMessage("Unable to display your order. Check your order status before trying again.");
+          return;
+        }
+        cart.clearCart(items);
         if ("paymentUrl" in result && result.paymentUrl) {
           window.location.assign(result.paymentUrl);
           return;
         }
-        router.push(siteConfig.routes.checkoutConfirmation);
+        router.push(`${siteConfig.routes.checkoutConfirmation}?order=${reference}`);
       } catch {
         setMessage("Unable to place this order. Please try again.");
       } finally {
@@ -160,6 +175,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promi
     errors,
     message,
     paymentIssue,
+    unavailableReference,
     pending,
     cities,
     update,

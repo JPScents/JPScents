@@ -39,7 +39,14 @@ export function parseCartStorage(value: string | null): CartPayload {
       seen.add(perfumeVariantId);
       return [{ perfumeVariantId, quantity }];
     });
-    return { version: CART_VERSION, items };
+    const { purchaseId } = parsed as Partial<CartPayload>;
+    return {
+      version: CART_VERSION,
+      items,
+      ...(items.length && typeof purchaseId === "string" && UUID_PATTERN.test(purchaseId)
+        ? { purchaseId: purchaseId.toLowerCase() }
+        : {}),
+    };
   } catch {
     return { version: CART_VERSION, items: [] };
   }
@@ -53,9 +60,12 @@ export function readCartStorage(): CartPayload {
   }
 }
 
-export function writeCartStorage(items: CartRequestLine[]) {
+export function writeCartStorage(cart: Omit<CartPayload, "version">) {
   try {
-    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify({ version: CART_VERSION, items }));
+    window.localStorage.setItem(
+      CART_STORAGE_KEY,
+      JSON.stringify({ version: CART_VERSION, ...cart }),
+    );
   } catch {
     // Storage can be denied; the current basket remains usable in memory.
   }

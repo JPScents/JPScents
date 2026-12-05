@@ -115,8 +115,7 @@ export async function createOnlineOrder(
   online: OnlineConsent,
 ) {
   try {
-    const submissionKey = `online:${online.browserHash}:${online.after ?? "first"}`;
-    const result = await createOrderWithStockDeduction(lines, input, submissionKey, online);
+    const result = await createOrderWithStockDeduction(lines, input, online);
     if (!("order" in result) || !result.order) {
       return result;
     }

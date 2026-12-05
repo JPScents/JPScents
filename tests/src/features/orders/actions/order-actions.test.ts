@@ -20,7 +20,7 @@ vi.mock("@/features/orders/services/order.service", () => ({
 }));
 vi.mock("@/features/orders/services/private-checkout.service", () => ({
   checkPreviousCheckout: mocks.checkPreviousCheckout,
-  getPrivateCheckout: vi.fn(),
+  getPreviousPurchase: vi.fn(),
 }));
 vi.mock("@/features/orders/services/online-payment.service", () => ({
   startOrResumePayment: mocks.startOrResumePayment,
@@ -186,19 +186,17 @@ describe("online admission boundary", () => {
   it("returns a newly verified earlier payment without starting a second one", async () => {
     const reference = "JP-ABCDEFG";
     mocks.cookies.get.mockReturnValue({ value: "b".repeat(43) });
+    mocks.createOnlineOrder.mockResolvedValue({
+      duplicate: true,
+      saved: { reference, status: "AWAITING_PAYMENT" },
+    });
     mocks.checkPreviousCheckout.mockResolvedValue({ reference, status: "PAID" });
 
     await expect(
-      submitOrder(
-        lines,
-        { ...buyer, email: "buyer@example.test" },
-        {
-          ...consent,
-          pendingReference: reference,
-        },
-      ),
+      submitOrder(lines, { ...buyer, email: "buyer@example.test" }, consent),
     ).resolves.toEqual({ paymentIssue: { reference, paid: true } });
-    expect(mocks.createOnlineOrder).not.toHaveBeenCalled();
+    expect(mocks.createOnlineOrder).toHaveBeenCalledTimes(1);
+    expect(mocks.checkPreviousCheckout).toHaveBeenCalledWith(expect.any(String), reference);
     expect(mocks.startOrResumePayment).not.toHaveBeenCalled();
   });
 

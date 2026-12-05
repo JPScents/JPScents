@@ -26,7 +26,10 @@ import {
   listDeliveryRates,
   saveDeliveryRate,
 } from "@/features/orders/repositories/delivery-rate.repository";
-import { findPrivateCheckout } from "@/features/orders/repositories/online-checkout.repository";
+import {
+  findPrivateCheckout,
+  findPrivateCheckoutByPayment,
+} from "@/features/orders/repositories/online-checkout.repository";
 import {
   cancelRefundedOnlineOrder,
   holdOnlineFulfilment,
@@ -134,7 +137,6 @@ async function fixture(stock = 2) {
   });
   return {
     browserHash: id.replaceAll("-", ""),
-    key: id,
     perfumeId: item.id,
     variantId: item.variants[0].id,
     input: {
@@ -149,23 +151,29 @@ async function fixture(stock = 2) {
   };
 }
 
-async function quoteFor(f: Awaited<ReturnType<typeof fixture>>) {
+async function quoteFor(f: Awaited<ReturnType<typeof fixture>>, purchaseId?: string) {
   await observer.deliveryStateRate.upsert({
     where: { state: "Anambra" },
     create: { state: "Anambra", overrideMinor: 20_000 },
     update: { overrideMinor: 20_000 },
   });
-  const result = await getCheckoutQuote(f.input.deliveryState, f.lines, f.browserHash, terms);
+  const result = await getCheckoutQuote(
+    f.input.deliveryState,
+    f.lines,
+    f.browserHash,
+    terms,
+    purchaseId,
+  );
   if (!("quote" in result) || !result.quote) {
     throw new Error("The fixture quote must be available.");
   }
-  return { browserHash: f.browserHash, fingerprint: result.quote.fingerprint, terms };
+  return { browserHash: f.browserHash, fingerprint: result.quote.fingerprint, terms, purchaseId };
 }
 
 async function enroll() {
   const f = await fixture();
   const consent = await quoteFor(f);
-  const result = await createOrderWithStockDeduction(f.lines, f.input, f.key, consent);
+  const result = await createOrderWithStockDeduction(f.lines, f.input, consent);
   if (!("order" in result) || !result.order) {
     throw new Error("The fixture online order must be saved.");
   }
@@ -380,7 +388,6 @@ describe("PostgreSQL approved acceptance", () => {
     const result = await createOrderWithStockDeduction(
       f.lines,
       { ...f.input, deliveryCity: "Onitsha" },
-      f.key,
       consent,
     );
     expect(result).toMatchObject({
@@ -390,26 +397,69 @@ describe("PostgreSQL approved acceptance", () => {
     expect(await observer.perfume.findUniqueOrThrow({ where: { id: f.perfumeId } })).toMatchObject({
       isBestseller: true,
     });
-    expect(await observer.order.findUnique({ where: { submissionKey: f.key } })).toBeNull();
+    expect(await findPrivateCheckout(f.browserHash)).toBeNull();
     expect(
       await observer.customer.count({ where: { whatsappNumber: f.input.whatsappNumber } }),
     ).toBe(0);
     await observer.perfume.update({ where: { id: f.perfumeId }, data: { isBestseller: false } });
   });
 
+  it("opens a different cart and keeps the original payment recoverable", async () => {
+    const previous = await enroll();
+    const attempt = await expose(previous);
+    await observer.order.update({
+      where: { id: previous.orderId },
+      data: { submissionKey: `online:${previous.browserHash}:first` },
+    });
+    const previousConsent = {
+      browserHash: previous.browserHash,
+      fingerprint: "legacy retry does not need a new quote",
+      terms,
+    };
+    const retry = await createOrderWithStockDeduction(
+      previous.lines,
+      previous.input,
+      previousConsent,
+    );
+    expect(retry).toMatchObject({ duplicate: true, order: { id: previous.orderId } });
+
+    const extra = await fixture();
+    const different = { ...previous, lines: [...previous.lines, ...extra.lines] };
+    const consent = await quoteFor(different);
+    const newOrder = await createOrderWithStockDeduction(different.lines, different.input, consent);
+    expect(newOrder).toMatchObject({ duplicate: false, order: { status: "AWAITING_PAYMENT" } });
+    const reordered = await createOrderWithStockDeduction(
+      [...different.lines].reverse(),
+      different.input,
+      consent,
+    );
+    expect(reordered).toMatchObject({
+      duplicate: true,
+      order: { reference: (await findPrivateCheckout(previous.browserHash))?.reference },
+    });
+
+    expect(
+      await findPrivateCheckoutByPayment(previous.browserHash, attempt.reference),
+    ).toMatchObject({ id: previous.orderId });
+    expect(await findPrivateCheckoutByPayment(extra.browserHash, attempt.reference)).toBeNull();
+    expect(
+      await claimPaymentInitialization(previous.orderId, previous.browserHash, "TEST"),
+    ).toEqual({ url: hostedUrl });
+  });
+
   it("serializes two Pay requests and fences a late initializer after private recovery", async () => {
     const f = await fixture(1);
     await observer.perfume.update({ where: { id: f.perfumeId }, data: { isBestseller: true } });
-    const consent = await quoteFor(f);
+    const consent = await quoteFor(f, randomUUID());
     const [one, two] = await Promise.all([
-      createOrderWithStockDeduction(f.lines, f.input, f.key, consent),
-      createOrderWithStockDeduction(f.lines, f.input, f.key, consent),
+      createOrderWithStockDeduction(f.lines, f.input, consent),
+      createOrderWithStockDeduction(f.lines, f.input, consent),
     ]);
     expect([one, two].filter((result) => "duplicate" in result && result.duplicate)).toHaveLength(
       1,
     );
-    const saved = await observer.order.findUniqueOrThrow({
-      where: { submissionKey: f.key },
+    const saved = await observer.order.findFirstOrThrow({
+      where: { onlineCheckout: { is: { browserHash: f.browserHash } } },
       include: { onlineCheckout: { include: { attempts: true } }, statusEvents: true, items: true },
     });
     expect(saved).toMatchObject({
@@ -639,7 +689,7 @@ describe("PostgreSQL approved acceptance", () => {
     const previous = (await findPrivateCheckout(f.browserHash))!;
     expect(canRestartOnlineOrder(previous)).toBe(true);
     const nextQuote = await quoteFor(f);
-    const next = await createOrderWithStockDeduction(f.lines, f.input, randomUUID(), {
+    const next = await createOrderWithStockDeduction(f.lines, f.input, {
       ...nextQuote,
       after: previous.reference,
     });

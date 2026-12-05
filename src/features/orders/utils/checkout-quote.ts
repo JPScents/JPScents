@@ -11,6 +11,7 @@ export function buildCheckoutQuote(
   deliveryFeeMinor: number,
   lines: CheckoutQuoteLine[],
   browserHash: string,
+  purchaseId?: string,
 ) {
   const sorted = [...lines].sort((a, b) => a.perfumeVariantId.localeCompare(b.perfumeVariantId));
   const facts = sorted.map(({ perfumeVariantId, quantity, unitPriceMinor, name, sizeLabel }) => [
@@ -31,7 +32,7 @@ export function buildCheckoutQuote(
     deliveryFeeMinor,
     totalMinor: subtotalMinor + deliveryFeeMinor,
     fingerprint: createHash("sha256")
-      .update(JSON.stringify([browserHash, state, deliveryFeeMinor, facts]))
+      .update(JSON.stringify([browserHash, state, deliveryFeeMinor, facts, purchaseId]))
       .digest("hex"),
   };
 }

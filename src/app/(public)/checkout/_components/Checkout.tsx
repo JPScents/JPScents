@@ -56,8 +56,8 @@ function RestartCheckout({
   cart,
   ...props
 }: Omit<CheckoutProps, "restartFrom"> & { cart: ReturnType<typeof useCart> }) {
-  const { restartItems } = use(props.entry);
-  if (!restartItems?.length) {
+  const { restart } = use(props.entry);
+  if (!restart?.items.length) {
     return <OrderCheckout cart={cart} {...props} />;
   }
 
@@ -67,16 +67,7 @@ function RestartCheckout({
       <p className="mt-4 text-jp-text-secondary">
         Add the previous items to your cart and check current prices and availability.
       </p>
-      <button
-        type="button"
-        className="btn-primary mt-5"
-        onClick={() => {
-          for (const item of restartItems) {
-            cart.addItem(item.perfumeVariantId, item.quantity);
-          }
-          cart.setOpen(false);
-        }}
-      >
+      <button type="button" className="btn-primary mt-5" onClick={() => cart.restoreCart(restart)}>
         Add previous items
       </button>
     </section>

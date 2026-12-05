@@ -121,10 +121,29 @@ describe("cart state lifecycle", () => {
       ),
     );
     await waitFor(() => expect(result.current.count).toBe(2));
+    expect(result.current.purchaseId).toBeUndefined();
     act(() => result.current.clearCart());
     expect(JSON.parse(store.get("jpscents.cart")!).items).toEqual([]);
     expect(result.current.lines).toEqual([]);
     act(() => result.current.addItem(id, 1));
+    const previous = result.current.items;
+    const purchaseId = result.current.purchaseId;
+    act(() => result.current.changeQuantity(id, 2));
+    act(() => result.current.clearCart(previous));
+    expect(result.current.count).toBe(2);
+    expect(result.current.purchaseId).toBe(purchaseId);
+    act(() => result.current.clearCart());
+    act(() => result.current.addItem(id, 1));
+    expect(result.current.purchaseId).not.toBe(purchaseId);
+    const fromAnotherTab = {
+      version: 1,
+      items: [{ perfumeVariantId: id, quantity: 3 }],
+      purchaseId: crypto.randomUUID(),
+    };
+    store.set("jpscents.cart", JSON.stringify(fromAnotherTab));
+    act(() => result.current.clearCart(result.current.items));
+    expect(result.current.items).toEqual(fromAnotherTab.items);
+    expect(JSON.parse(store.get("jpscents.cart")!)).toEqual(fromAnotherTab);
     act(() => window.dispatchEvent(new StorageEvent("storage", { key: null, newValue: null })));
     expect(result.current.count).toBe(0);
   });

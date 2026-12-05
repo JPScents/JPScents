@@ -12,14 +12,12 @@ import { CustomerIdentityConflict, resolveCustomerForOrder } from "@/features/cu
 import type { CheckoutInput, OrderCartLine, OrderFilters } from "../types";
 import type { CheckoutQuote } from "../types/checkout.types";
 import { buildCheckoutQuote, fitsPaymentRange } from "../utils/checkout-quote";
-import {
-  canDispatchOnlineOrder,
-  canRestartOnlineOrder,
-  canShopAgain,
-} from "../utils/payment-policy";
+import { canDispatchOnlineOrder, canRestartOnlineOrder } from "../utils/payment-policy";
 import { findEffectiveDeliveryFee, lockDeliveryRates } from "./delivery-rate.repository";
 import {
+  checkoutPurchaseKey,
   findPrivateCheckout,
+  findPurchaseCheckout,
   lockCheckoutBrowser,
   lockOnlineOrder,
   newOnlineCheckout,
@@ -140,12 +138,23 @@ export type OnlineConsent = {
   browserHash: string;
   fingerprint: string;
   terms: PaymentTerms;
+  purchaseId?: string;
   after?: string;
 };
 
-async function checkCheckoutAdmission(tx: Prisma.TransactionClient, online: OnlineConsent) {
+async function checkCheckoutAdmission(
+  tx: Prisma.TransactionClient,
+  lines: OrderCartLine[],
+  online: OnlineConsent,
+) {
   await lockCheckoutBrowser(tx, online.browserHash);
-  const latest = await findPrivateCheckout(online.browserHash, undefined, tx);
+  const latest = await findPurchaseCheckout(
+    online.browserHash,
+    lines,
+    online.purchaseId,
+    tx,
+    online.terms.mode,
+  );
   if (!latest) {
     if (online.after) {
       throw new OrderConflict("Open your order status to start a new checkout.");
@@ -157,7 +166,7 @@ async function checkCheckoutAdmission(tx: Prisma.TransactionClient, online: Onli
   }
   await lockOnlineOrder(tx, latest.id);
   const previous = await findPrivateCheckout(online.browserHash, latest.reference, tx);
-  if (!previous || (!canRestartOnlineOrder(previous) && !canShopAgain(previous))) {
+  if (!previous || !canRestartOnlineOrder(previous)) {
     throw new OrderConflict("This order is still being resolved. Open your order status.");
   }
   return null;
@@ -172,22 +181,25 @@ function createReference() {
 export async function createOrderWithStockDeduction(
   lines: OrderCartLine[],
   input: CheckoutInput,
-  submissionKey: string,
-  online?: OnlineConsent,
+  submission: string | OnlineConsent,
 ) {
+  const online = typeof submission === "string" ? undefined : submission;
+  const submissionKey =
+    typeof submission === "string"
+      ? submission
+      : `${checkoutPurchaseKey(submission.browserHash, lines, submission.purchaseId)}${submission.terms.mode}:${submission.after ?? "first"}`;
   try {
     return await prisma.$transaction(
       async (tx) => {
-        const previous = online && (await checkCheckoutAdmission(tx, online));
-        const duplicate = await tx.order.findUnique({
-          where: previous ? { id: previous.id } : { submissionKey },
-          select: checkoutOrderSelect,
-        });
-        if (duplicate) {
-          if (online && !previous) {
-            throw new OrderConflict("This checkout already has an order. Open your order status.");
+        const previous = online && (await checkCheckoutAdmission(tx, lines, online));
+        if (previous || !online) {
+          const duplicate = await tx.order.findUnique({
+            where: previous ? { id: previous.id } : { submissionKey },
+            select: checkoutOrderSelect,
+          });
+          if (duplicate) {
+            return { order: duplicate, duplicate: true };
           }
-          return { order: duplicate, duplicate: true };
         }
 
         if (online) {
@@ -222,6 +234,7 @@ export async function createOrderWithStockDeduction(
                   };
                 }),
                 online.browserHash,
+                online.purchaseId,
               )
             : null;
         if (online && quote) {

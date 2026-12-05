@@ -12,6 +12,7 @@ export async function getCheckoutQuote(
   cart: OrderCartLine[],
   browserHash: string,
   terms: PaymentTerms,
+  purchaseId?: string,
 ) {
   const [deliveryFeeMinor, variants] = await Promise.all([
     findEffectiveDeliveryFee(state),
@@ -34,7 +35,7 @@ export async function getCheckoutQuote(
       unitPriceMinor: variant.priceMinor,
     });
   }
-  const quote = buildCheckoutQuote(state, deliveryFeeMinor, lines, browserHash);
+  const quote = buildCheckoutQuote(state, deliveryFeeMinor, lines, browserHash, purchaseId);
   if (!fitsPaymentRange(quote.totalMinor, terms)) {
     return { error: "This total is outside the range for online payment." } as const;
   }

@@ -84,6 +84,7 @@ describe("cart operations and presentation", () => {
     expect(JSON.parse(store.get("jpscents.cart") ?? "{}")).toEqual({
       version: 1,
       items: [{ perfumeVariantId: variantId, quantity: 2 }],
+      purchaseId: expect.any(String),
     });
     fireEvent.click(screen.getByText("Remove"));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("0"));

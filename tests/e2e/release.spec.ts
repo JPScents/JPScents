@@ -223,7 +223,13 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   }
   const recoveryTab = await context.newPage();
   try {
-    await recoveryTab.goto(recoveryUrl);
+    await recoveryTab.goto("/checkout");
+    await expect(
+      recoveryTab.getByRole("heading", { name: "Your cart needs attention." }),
+    ).toBeVisible();
+    const recoveredStatus = recoveryTab.getByRole("link", { name: "View order status" });
+    await expect(recoveredStatus).toHaveAttribute("href", recoveryUrl);
+    await recoveredStatus.click();
     await recoveryTab.route("https://checkout.paystack.com/**", (route) =>
       route.fulfill({ contentType: "text/html", body: "<h1>Synthetic Paystack checkout</h1>" }),
     );
@@ -243,7 +249,7 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   }
 
   await pay.click();
-  await expect(page.getByText("Payment is confirmed for the previous order.")).toBeVisible();
+  await expect(page.getByText("This order is already paid.")).toBeVisible();
   await expect(page).toHaveURL(`${origin}/checkout`);
   await expect(orderStatus).toBeVisible();
   await expect(pay).toHaveCount(0);
@@ -268,7 +274,9 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   }
 });
 
-test("Pay checks an expired payment automatically before starting a new one", async ({ page }) => {
+test("an expired payment protects its own retry and leaves a different cart free to pay", async ({
+  page,
+}) => {
   const previous = await perfume("expired-checkout", 1, "Previous perfume");
   const current = await perfume("replacement-checkout", 1, "Current perfume");
   const [variant] = previous.variants;
@@ -287,6 +295,10 @@ test("Pay checks an expired payment automatically before starting a new one", as
   await page.goto("/checkout");
   await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
   await fillGuestCheckout(page);
+  const submittedCart = await page.evaluate(() => localStorage.getItem("jpscents.cart"));
+  if (!submittedCart) {
+    throw new Error("Expected the saved original cart.");
+  }
   expect(await db.perfumeVariant.findUniqueOrThrow({ where: { id: variant.id } })).toMatchObject({
     quantity: 1,
   });
@@ -295,6 +307,7 @@ test("Pay checks an expired payment automatically before starting a new one", as
   const saved = await db.order.findFirstOrThrow({
     where: { items: { some: { perfumeVariantId: variant.id } } },
   });
+  const attempt = await db.paymentAttempt.findFirstOrThrow({ where: { orderId: saved.id } });
   await page.goto("/checkout");
   await expect(page.getByRole("link", { name: "View order status" })).toHaveAttribute(
     "href",
@@ -323,6 +336,24 @@ test("Pay checks an expired payment automatically before starting a new one", as
     stockRestoredAt: expect.any(Date),
   });
 
+  await page.evaluate((cart) => localStorage.setItem("jpscents.cart", cart), submittedCart);
+  await page.reload();
+  await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
+  await fillGuestCheckout(page);
+  await expect(page.getByRole("link", { name: "View order status" })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Pay / }).click();
+  await expect(
+    page.getByRole("alert").filter({ hasText: "We couldn’t confirm payment for this order yet" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "View order status" })).toHaveAttribute(
+    "href",
+    `/checkout/confirm/recover?order=${saved.reference}`,
+  );
+  expect(await db.paymentAttempt.count({ where: { orderId: saved.id } })).toBe(1);
+  expect(await db.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).toMatchObject({
+    closedAt: null,
+  });
+
   await page.goto("/perfumes/replacement-checkout");
   await page.getByRole("button", { name: "Add to Cart" }).click();
   await expect(page.getByRole("dialog", { name: "Your cart" })).toBeVisible();
@@ -330,7 +361,7 @@ test("Pay checks an expired payment automatically before starting a new one", as
   await expect(page).toHaveURL(`${origin}/checkout`);
   const summary = page.getByRole("region", { name: "Order summary" });
   await expect(summary).toContainText("Current perfume");
-  await expect(summary).not.toContainText("Previous perfume");
+  await expect(summary).toContainText("Previous perfume");
   const orderStatus = page.getByRole("link", { name: "View order status" });
   await expect(orderStatus).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Pay", exact: true })).toBeVisible();
@@ -341,27 +372,19 @@ test("Pay checks an expired payment automatically before starting a new one", as
   await expect(pay).toBeEnabled();
   await expect(orderStatus).toHaveCount(0);
   await pay.click();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "We couldn’t confirm your earlier payment" }),
-  ).toBeVisible();
-  await expect(orderStatus).toBeVisible();
-  await expect(page).toHaveURL(`${origin}/checkout`);
-  await expect(page.getByLabel("Delivery address")).toHaveValue("2 Synthetic Street");
-  await expect(summary).toContainText("Current perfume");
-  const replacementOrders = () =>
-    db.order.count({ where: { items: { some: { perfumeVariantId: current.variants[0].id } } } });
-  expect(await replacementOrders()).toBe(0);
-
-  await db.paymentAttempt.updateMany({
-    where: { orderId: saved.id },
-    data: { nextCheckAt: new Date(now - 1_000) },
-  });
-  await pay.click();
   await expect(page.getByRole("heading", { name: "Synthetic Paystack checkout" })).toBeVisible();
-  expect(await replacementOrders()).toBe(1);
-  expect(await db.paymentAttempt.findFirstOrThrow({ where: { orderId: saved.id } })).toMatchObject({
-    closedAt: expect.any(Date),
+  expect(
+    await db.order.count({
+      where: { items: { some: { perfumeVariantId: current.variants[0].id } } },
+    }),
+  ).toBe(1);
+  expect(await db.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).toMatchObject({
+    closedAt: null,
   });
+
+  await page.goto(`${origin}/checkout/confirm/return?reference=${attempt.reference}`);
+  await expect(page).toHaveURL(`${origin}/checkout/confirm?order=${saved.reference}&restored=1`);
+  await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
 });
 
 test("Admin magic link allows image upload, stock conflict handling and cancellation", async ({

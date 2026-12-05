@@ -1,10 +1,12 @@
 import "server-only";
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import type { PaymentTerms } from "@/config/payments";
 import type { Prisma } from "@/db/generated/client";
 import { prisma } from "@/db/prisma";
+
+import type { OrderCartLine } from "../types";
 
 export const unverifiedChargeSignals = {
   where: { processedAt: null },
@@ -43,6 +45,7 @@ export const onlineOrderFacts = {
 const privateCheckoutSelect = {
   id: true,
   reference: true,
+  submissionKey: true,
   confirmationToken: true,
   status: true,
   stockRestoredAt: true,
@@ -50,16 +53,78 @@ const privateCheckoutSelect = {
   onlineCheckout: { select: onlineOrderFacts },
 } satisfies Prisma.OrderSelect;
 
-export async function findPrivateCheckout(
+function findBrowserCheckout(
+  browserHash: string,
+  where: Prisma.OrderWhereInput,
+  db: Pick<Prisma.TransactionClient, "order">,
+) {
+  return db.order.findFirst({
+    where: { AND: [where, { onlineCheckout: { is: { browserHash } } }] },
+    select: privateCheckoutSelect,
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  });
+}
+
+export function findPrivateCheckout(
   browserHash: string,
   reference?: string,
   db: Pick<Prisma.TransactionClient, "order"> = prisma,
 ) {
-  return await db.order.findFirst({
-    where: { reference, onlineCheckout: { is: { browserHash } } },
-    select: privateCheckoutSelect,
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-  });
+  return findBrowserCheckout(browserHash, { reference }, db);
+}
+
+export function findPrivateCheckoutByPayment(browserHash: string, reference: string) {
+  return findBrowserCheckout(
+    browserHash,
+    {
+      onlineCheckout: {
+        is: { attempts: { some: { reference, publishedAt: { not: null }, retiredAt: null } } },
+      },
+    },
+    prisma,
+  );
+}
+
+const purchaseKeyPrefix = "online-cart:";
+
+export function checkoutPurchaseKey(
+  browserHash: string,
+  lines: OrderCartLine[],
+  purchaseId?: string,
+) {
+  const cart = lines
+    .map(({ perfumeVariantId, quantity }) => `${perfumeVariantId}:${quantity}`)
+    .sort();
+  const cartHash = createHash("sha256").update(cart.join(",")).digest("hex");
+  return `${purchaseKeyPrefix}${browserHash}:${purchaseId ?? "legacy"}:${cartHash}:`;
+}
+
+export function checkoutPurchaseId(submissionKey: string) {
+  if (submissionKey.startsWith(purchaseKeyPrefix)) {
+    const purchaseId = submissionKey.split(":")[2];
+    return purchaseId === "legacy" ? undefined : purchaseId;
+  }
+}
+
+export function findPurchaseCheckout(
+  browserHash: string,
+  lines: OrderCartLine[],
+  purchaseId: string | undefined,
+  db: Pick<Prisma.TransactionClient, "order"> = prisma,
+  mode?: PaymentTerms["mode"],
+) {
+  const matches: Prisma.OrderWhereInput[] = [
+    { submissionKey: { startsWith: checkoutPurchaseKey(browserHash, lines, purchaseId) } },
+  ];
+  if (!purchaseId) {
+    // Older orders have no purchase key. Match the complete saved cart for older browser carts.
+    matches.push({
+      submissionKey: { not: { startsWith: purchaseKeyPrefix } },
+      items: { every: { OR: lines } },
+      AND: lines.map((line) => ({ items: { some: line } })),
+    });
+  }
+  return findBrowserCheckout(browserHash, { onlineCheckout: { is: { mode } }, OR: matches }, db);
 }
 
 export async function lockCheckoutBrowser(tx: Prisma.TransactionClient, browserHash: string) {

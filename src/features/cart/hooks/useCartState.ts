@@ -11,7 +11,9 @@ import {
   readCartStorage,
   writeCartStorage,
 } from "../storage/cart-storage";
-import type { CartRequestLine, ResolvedCartLine } from "../types";
+import type { CartPayload, CartRequestLine, ResolvedCartLine } from "../types";
+
+type Basket = Omit<CartPayload, "version">;
 
 type Resolution = {
   items: CartRequestLine[];
@@ -21,40 +23,59 @@ type Resolution = {
 };
 
 export function useCartState() {
-  const [items, setItems] = useState<CartRequestLine[] | null>(null);
+  const [basket, setBasket] = useState<Basket | null>(null);
+  const items = basket?.items ?? null;
   const [resolution, setResolution] = useState<Resolution | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
   // Event handlers need the latest basket even before React commits a batched update.
-  const currentItems = useRef<CartRequestLine[] | null>(null);
+  const currentBasket = useRef<Basket | null>(null);
 
-  const updateItems = useCallback((update: (items: CartRequestLine[]) => CartRequestLine[]) => {
-    const previous = currentItems.current ?? readCartStorage().items;
-    const next = update(previous);
-    currentItems.current = next;
-    setItems(next);
-    // Persist synchronously so checkout can clear storage before navigating away.
-    writeCartStorage(next);
-  }, []);
+  const updateItems = useCallback(
+    (
+      update: (items: CartRequestLine[]) => CartRequestLine[],
+      restart?: Pick<Basket, "purchaseId">,
+    ) => {
+      const previous = currentBasket.current ?? readCartStorage();
+      const items = update(previous.items);
+      if (items === previous.items) {
+        return;
+      }
+      const next: Basket = { items };
+      if (items.length) {
+        // Existing carts without an ID still need to recover orders placed before this field existed.
+        if (previous.items.length) {
+          next.purchaseId = previous.purchaseId;
+        } else {
+          next.purchaseId = restart ? restart.purchaseId : crypto.randomUUID();
+        }
+      }
+      currentBasket.current = next;
+      setBasket(next);
+      // Persist synchronously so checkout can clear storage before navigating away.
+      writeCartStorage(next);
+    },
+    [],
+  );
 
   useEffect(() => {
     let mounted = true;
     queueMicrotask(() => {
-      if (!mounted || currentItems.current !== null) {
+      if (!mounted || currentBasket.current !== null) {
         return;
       }
-      const restored = readCartStorage().items;
-      currentItems.current = restored;
-      setItems(restored);
+      const restored = readCartStorage();
+      currentBasket.current = restored;
+      setBasket(restored);
     });
 
     const sync = (event: StorageEvent) => {
       if (event.key !== CART_STORAGE_KEY && event.key !== null) {
         return;
       }
-      const next = parseCartStorage(event.newValue).items;
-      currentItems.current = next;
-      setItems(next);
+      const next = parseCartStorage(event.newValue);
+      currentBasket.current = next;
+      setBasket(next);
     };
     window.addEventListener("storage", sync);
     return () => {
@@ -70,12 +91,12 @@ export function useCartState() {
     let current = true;
     resolveCart(items)
       .then((lines) => {
-        if (current && currentItems.current === items) {
+        if (current && currentBasket.current?.items === items) {
           setResolution({ items, refreshVersion, lines, failed: false });
         }
       })
       .catch(() => {
-        if (current && currentItems.current === items) {
+        if (current && currentBasket.current?.items === items) {
           setResolution((previous) => ({
             items,
             refreshVersion,
@@ -155,7 +176,34 @@ export function useCartState() {
     },
     [updateItems],
   );
-  const clearCart = useCallback(() => updateItems(() => []), [updateItems]);
+  const clearCart = useCallback(
+    (purchasedItems?: CartRequestLine[]) => {
+      if (purchasedItems) {
+        const submitted = currentBasket.current;
+        if (submitted?.items !== purchasedItems) {
+          return;
+        }
+        // Pay can finish before this tab receives another tab's storage event.
+        const stored = readCartStorage();
+        if (
+          stored.items.length &&
+          (stored.purchaseId !== submitted.purchaseId ||
+            JSON.stringify(stored.items) !== JSON.stringify(purchasedItems))
+        ) {
+          currentBasket.current = stored;
+          setBasket(stored);
+          return;
+        }
+      }
+      updateItems(() => []);
+    },
+    [updateItems],
+  );
+  const restoreCart = useCallback(
+    (previousPurchase: Basket) =>
+      updateItems((items) => (items.length ? items : previousPurchase.items), previousPurchase),
+    [updateItems],
+  );
 
   const isHydrated = items !== null;
   const requestedItems = items ?? [];
@@ -193,6 +241,7 @@ export function useCartState() {
 
   return {
     items: requestedItems,
+    purchaseId: basket?.purchaseId,
     lines,
     isHydrated,
     count: requestedItems.reduce((total, item) => total + item.quantity, 0),
@@ -204,6 +253,7 @@ export function useCartState() {
     changeQuantity,
     removeItem,
     clearCart,
+    restoreCart,
     setOpen,
     refreshCart,
   };
