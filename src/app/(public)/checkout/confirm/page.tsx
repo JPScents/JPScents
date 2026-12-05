@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
 
 import { Confirmation } from "@/features/orders/client";
 import {
@@ -21,11 +20,14 @@ export default async function ConfirmationPage({
   searchParams: Promise<{ order?: string | string[]; restored?: string; unavailable?: string }>;
 }) {
   const { order: reference, restored, unavailable } = await searchParams;
-  const order = unavailable ? null : await getOrderConfirmation(await readConfirmationCookie());
-  if (!restored && !unavailable && (!reference || isOrderReference(reference))) {
-    const saved = await getPrivateCheckout(reference);
-    if (saved && saved.reference !== order?.reference) {
-      redirect(`/checkout/confirm/recover?order=${saved.reference}`);
+  let order = unavailable ? null : await getOrderConfirmation(await readConfirmationCookie());
+  if (!unavailable && (reference === undefined || isOrderReference(reference))) {
+    const needsRecovery = reference ? order?.reference !== reference : !restored;
+    if (needsRecovery) {
+      const saved = await getPrivateCheckout(reference);
+      if (saved && saved.reference !== order?.reference) {
+        order = await getOrderConfirmation(saved.confirmationToken);
+      }
     }
   }
   return (

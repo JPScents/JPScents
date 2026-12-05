@@ -265,10 +265,13 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   });
   const signedOut = await browser.newPage();
   try {
+    const unavailable = signedOut.getByRole("heading", {
+      name: /can’t find that order confirmation/,
+    });
     await signedOut.goto(callback);
-    await expect(
-      signedOut.getByRole("heading", { name: /can’t find that order confirmation/ }),
-    ).toBeVisible();
+    await expect(unavailable).toBeVisible();
+    await signedOut.goto(`/checkout/confirm?order=${saved.reference}&restored=1`);
+    await expect(unavailable).toBeVisible();
   } finally {
     await signedOut.close();
   }
@@ -378,6 +381,9 @@ test("an expired payment protects its own retry and leaves a different cart free
       where: { items: { some: { perfumeVariantId: current.variants[0].id } } },
     }),
   ).toBe(1);
+  const latest = await db.order.findFirstOrThrow({
+    where: { items: { some: { perfumeVariantId: current.variants[0].id } } },
+  });
   expect(await db.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).toMatchObject({
     closedAt: null,
   });
@@ -385,6 +391,18 @@ test("an expired payment protects its own retry and leaves a different cart free
   await page.goto(`${origin}/checkout/confirm/return?reference=${attempt.reference}`);
   await expect(page).toHaveURL(`${origin}/checkout/confirm?order=${saved.reference}&restored=1`);
   await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
+
+  const otherTab = await page.context().newPage();
+  try {
+    await otherTab.goto(`/checkout/confirm/recover?order=${latest.reference}`);
+    await expect(otherTab.getByRole("region", { name: "Order summary" })).toContainText(
+      "Current perfume",
+    );
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
+  } finally {
+    await otherTab.close();
+  }
 });
 
 test("Admin magic link allows image upload, stock conflict handling and cancellation", async ({
