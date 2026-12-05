@@ -1,8 +1,8 @@
 # JPScents
 
-JPScents is a responsive perfume-ordering application for [jpscents.shop](https://jpscents.shop). Customers can discover perfumes, choose a size, manage a cart, place a saved order, receive a human-readable reference, and continue on WhatsApp for manual payment and fulfilment. No online payment is taken in the current release.
+JPScents is a perfume-ordering application for [jpscents.shop](https://jpscents.shop). When online checkout is enabled, guests see state-based delivery charges and the full NGN total before paying on Paystack. The originating browser can recover private order status while JPScents verifies the charge. WhatsApp is available for support.
 
-The protected Admin manages customers, perfumes, variants, images, merchandising and orders. New orders begin as **Awaiting Payment** and may progress to **Paid**, **Delivered**, or **Cancelled**. Cancelling an order restores its deducted variant quantities exactly once.
+The protected Admin manages the catalogue, customers, delivery rates and orders. Enrolled orders require verified payment before fulfilment and use guarded inventory release on expiry or verified refunded cancellation. Existing manual orders retain their original amounts and controls.
 
 ## Technology
 
@@ -22,8 +22,8 @@ Public:
 - `/perfumes/[slug]` — perfume detail
 - `/help-me-choose` — deterministic scent recommendations
 - `/cart` — full cart
-- `/checkout` — customer and delivery details
-- `/checkout/confirm` — saved-order confirmation and WhatsApp handoff
+- `/checkout` — guest details, delivery quote and payment consent
+- `/checkout/confirm` — private saved order and payment status
 
 Admin:
 
@@ -31,7 +31,7 @@ Admin:
 - `/admin` — operational overview
 - `/admin/perfumes`, `/admin/perfumes/new`, `/admin/perfumes/[id]`
 - `/admin/customers`, `/admin/customers/new`, `/admin/customers/[id]`
-- `/admin/orders`, `/admin/orders/[reference]`
+- `/admin/orders`, `/admin/orders/[reference]`, `/admin/orders/delivery-rates`
 
 The application supports an empty production database. Public and Admin pages show deliberate empty states until real catalogue and order data exists.
 
@@ -68,7 +68,7 @@ npm run dev
 
 Fill `.env.local` with the local keys reported by Supabase before provisioning the Admin. Local sign-in emails are captured at `http://127.0.0.1:56324` rather than delivered externally.
 
-The normal setup creates a migrated but empty database. Demo products are always explicit:
+The local example selects the manual checkout flow. The disposable browser suite selects Paystack Test with a controlled transport. The normal setup creates a migrated but empty database. Demo products are always explicit:
 
 ```bash
 npm run setup:local:demo
@@ -94,6 +94,31 @@ Use `.env.example` for local development and `.env.production.example` for a pri
 | `JP_SCENTS_SECONDARY_ADMIN_EMAIL`      | Optional temporary trusted Admin email                                     | When used           |
 | `JP_SCENTS_WHATSAPP_NUMBER`            | International digits-only business number                                  | Yes                 |
 
+### Online checkout settings
+
+Apply the forward migration before deploying code that reads the new tables. Configure Test and Live against separate databases, merchant keys, webhook secrets and approved callback origins. Keep each mode paused until the hosted evidence in [ADR-0013](docs/architecture/adr/0013-self-serve-guest-checkout.md) and the [verification contract](docs/engineering/VERIFICATION_CONTRACT.md#enrolled-online-checkout) is complete. A current browser on a secure origin serializes pre-checkout cookie establishment across tabs using Web Locks.
+
+| Setting                                                                | Purpose                                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `JP_CHECKOUT_MODE`                                                     | Select `test` or `live` in the intended environment. The explicit `manual` setting keeps the legacy storefront flow available for local compatibility checks. Missing or incomplete settings pause online enrolment.                                                                     |
+| `PAYSTACK_{TEST,LIVE}_SECRET_KEY`                                      | Server-only key for the bound merchant mode. Keep the relevant key available to reconcile attempts after pause.                                                                                                                                                                          |
+| `PAYSTACK_{TEST,LIVE}_CALLBACK_ORIGIN`                                 | Exact HTTPS origin of that environment. The app sends Paystack the `/checkout/confirm/return` URL. Loopback HTTP is accepted for local Test fixtures.                                                                                                                                    |
+| `PAYSTACK_{TEST,LIVE}_WEBHOOK_SCHEME`                                  | Set `timestamped` when Paystack sends the current `Paystack-Signature` header. Select `legacy` only for the verified deprecated scheme.                                                                                                                                                  |
+| `PAYSTACK_{TEST,LIVE}_WEBHOOK_SECRET`                                  | Server-only Paystack signing secret for the timestamped scheme. The optional corresponding `PREVIOUS_WEBHOOK_SECRET` supports key rotation.                                                                                                                                              |
+| `PAYSTACK_{TEST,LIVE}_MIN_AMOUNT_KOBO`, `MAX_AMOUNT_KOBO`              | Verified merchant amount limits, in whole kobo.                                                                                                                                                                                                                                          |
+| `PAYSTACK_{TEST,LIVE}_PAYABLE_SECONDS`, `GRACE_SECONDS`                | Proven latest payable duration from hosted initialization and subsequent verification grace. Include any late completion of Card or Pay with Bank authorization. The app allows one minute to initialize before those windows.                                                           |
+| `PAYSTACK_{TEST,LIVE}_UNPAID_CLOSURE_STATUS`, `CAPTURE_CLOSES_SESSION` | Configure only with authoritative Paystack confirmation. Select `failed` or `abandoned` only if that exact verified status at or after the cutoff proves no funds remain payable or in flight. The captured-session flag requires equivalent closure evidence after an observed capture. |
+| `PAYSTACK_{TEST,LIVE}_CHECKOUT_ENABLED`                                | Enable new sessions only after the operator verifies mode, rates, eligibility, timing, closure, webhook and schedule. Set it to `false` to pause new sessions while issued sessions can still settle.                                                                                    |
+| `CRON_SECRET`                                                          | Server-only bearer credential for the existing host to call the sweep.                                                                                                                                                                                                                   |
+
+After separate authorization, point Paystack Test at `/api/paystack/webhook` on the approved Dev deployment. Use Vercel Schedules to call `GET /api/cron/payments` every 15 minutes (`*/15 * * * *`). On Hobby, two runs can start nearly 30 minutes apart. Use that gap when testing how long stock stays reserved after the payment deadline. Before opening production checkout, prove that Card and Pay with Bank can be verified with the buyer’s tab closed and cannot accept payment once stock is released. Complete the last-minute transfer test before adding Bank Transfer. [Vercel schedule timing](https://vercel.com/docs/schedules/concepts#jitter)
+
+Save `CRON_SECRET` for the guest-payments Preview branch and build a new Preview. In the Vercel project’s Schedules page, select Preview and `codex/guest-payments`, then enable `reconcile-payments`. Verify a scheduled run and its saved completion in Dev. [Managing Vercel schedules](https://vercel.com/docs/schedules/manage)
+
+A Paystack session timeout of `0` turns off the checkout timer. In each mode, verify a finite latest payment time and definite closure for published Card and Pay with Bank links before opening checkout. Test unused links and in-progress card or bank authorization. [Paystack session timeout](https://paystack.com/docs/api/integration/#update-timeout)
+
+The deployment operator checks the last saved sweep completion and the oldest unresolved attempt. Payments staff triage unresolved orders after 24 hours. Signed late notices can still queue verification. For recovery after issued payments, pause new sessions and keep verification, expiry and release guards operating while outstanding funds and orders are resolved. Rehearse the previous app against the expanded schema before enrolment.
+
 ## Database and Supabase
 
 Prisma is the only application-schema migration authority. Existing migrations are immutable; schema changes require a new forward migration.
@@ -108,6 +133,15 @@ npm run supabase:reset:demo
 npm run db:migrate:status
 npm run db:migrate:deploy
 ```
+
+For the hosted Dev database, set `DIRECT_URL` in your private, ignored `.env.dev.local` using the JPScents Dev session pooler URL. Run the seed or reset command from the repo root.
+
+```bash
+APP_ENV_FILE=.env.dev.local npm run db:seed:dev
+APP_ENV_FILE=.env.dev.local npm run db:reset:dev
+```
+
+Seed adds the sample perfumes and a Lagos delivery rate. Reset clears Dev products, rates and test orders, then reloads the sample data. Both commands check that the connection targets JPScents Dev.
 
 For production, create an ignored `.env.production.local`, verify the selected database, and apply committed migrations deliberately:
 
@@ -138,7 +172,7 @@ Production Supabase must have:
 4. Add only the variables marked for Vercel above.
 5. Deploy from `main`, then verify the public routes, Magic Link callback, Admin image access and a complete order through `/checkout/confirm`.
 
-Do not configure `DIRECT_URL` or `SUPABASE_SECRET_KEY` in Vercel. Preview deployments should not point at the production Supabase project. No `vercel.json` is required.
+Do not configure `DIRECT_URL` or `SUPABASE_SECRET_KEY` in Vercel. Preview deployments should not point at the production Supabase project. The Dev payment schedule is declared for the guest-payments Preview in `vercel.mjs`.
 
 ## Quality commands
 

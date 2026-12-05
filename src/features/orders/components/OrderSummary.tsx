@@ -7,8 +7,14 @@ import type { OrderLine } from "../types";
 
 export function OrderSummary({
   order,
+  awaitsQuote = false,
 }: {
-  order: { items: OrderLine[]; subtotalMinor: number; reference?: string };
+  order: {
+    items: OrderLine[];
+    subtotalMinor: number;
+    online?: { deliveryFeeMinor: number; totalMinor: number };
+  };
+  awaitsQuote?: boolean;
 }) {
   const itemCount = order.items.reduce((total, item) => total + item.quantity, 0);
   return (
@@ -58,15 +64,19 @@ export function OrderSummary({
         </div>
         <div className="flex justify-between">
           <span>Delivery</span>
-          <span className="text-jp-text-secondary">Confirmed after ordering</span>
+          {order.online ? (
+            <strong>{formatNairaFromMinor(order.online.deliveryFeeMinor)}</strong>
+          ) : (
+            <span className="text-jp-text-secondary">
+              {awaitsQuote ? "Enter a delivery state for a quote" : "Confirmed after ordering"}
+            </span>
+          )}
         </div>
       </div>
-      {!order.reference ? (
-        <div className="mt-5 bg-jp-green-surface p-4 text-xs leading-5 text-jp-text-secondary">
-          <strong className="block uppercase tracking-[.12em] text-jp-olive">
-            What happens next
-          </strong>
-          Your order is saved and a reference is created before WhatsApp opens.
+      {order.online ? (
+        <div className="mt-4 flex justify-between border-t pt-4">
+          <span>Total</span>
+          <strong>{formatNairaFromMinor(order.online.totalMinor)}</strong>
         </div>
       ) : null}
     </section>

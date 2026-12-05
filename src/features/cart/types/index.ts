@@ -1,5 +1,6 @@
 export type CartRequestLine = { perfumeVariantId: string; quantity: number };
-export type CartPayload = { version: number; items: CartRequestLine[] };
+export type CartPurchase = { items: CartRequestLine[]; purchaseId?: string };
+export type CartPayload = CartPurchase & { version: number };
 export type ResolvedCartLine = {
   perfumeVariantId: string;
   requestedQuantity: number;
