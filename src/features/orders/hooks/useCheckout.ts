@@ -9,13 +9,14 @@ import { quoteCheckout } from "../actions/quote-checkout.action";
 import { submitOrder } from "../actions/submit-order.action";
 import { nigeriaLocations } from "../constants/nigeria-locations";
 import type { CheckoutCart, CheckoutForm } from "../types";
-import type { CheckoutMode, CheckoutQuote } from "../types/checkout.types";
+import type { CheckoutEntry, CheckoutMode, CheckoutQuote } from "../types/checkout.types";
 import { isNigerianState } from "../validators/delivery-location.validator";
 
-export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, after?: string) {
+export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, entry: Promise<CheckoutEntry>) {
   const router = useRouter();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState("");
+  const [recovered, setRecovered] = useState<string>();
   const [pending, start] = useTransition();
   const submissionKey = useRef<string | null>(null);
   const submitting = useRef(false);
@@ -88,10 +89,15 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, after?: stri
     setMessage("");
     start(async () => {
       try {
+        const { previousOrder, previousPayment, unavailable } = await entry;
+        const recoveredPaid = previousOrder?.paid && previousOrder.reference === recovered;
+        if (previousPayment || unavailable || recoveredPaid) {
+          return;
+        }
         const result = await submitOrder(
           cart.items,
           form,
-          quote ? { fingerprint: quote.fingerprint, after } : key,
+          quote ? { fingerprint: quote.fingerprint, after: previousOrder?.reference } : key,
         );
         if ("quoteChanged" in result && result.quoteChanged) {
           setErrors({});
@@ -110,11 +116,13 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, after?: stri
           setMessage(result.error ?? "Unable to place this order.");
           if (mode === "online") {
             retryQuote((version) => version + 1);
+            router.refresh();
           }
           return;
         }
         if ("recovered" in result && result.recovered) {
-          router.push(`${siteConfig.routes.checkoutConfirmation}?order=${result.recovered}`);
+          setRecovered(result.recovered);
+          router.refresh();
           return;
         }
         cart.clearCart();
@@ -134,6 +142,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode, after?: stri
     form,
     errors,
     message,
+    recovered,
     pending,
     cities,
     update,

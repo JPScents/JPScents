@@ -2,10 +2,11 @@ import "server-only";
 
 import { checkoutModeSetting, readPaymentTerms } from "@/config/payments";
 
+import { toOnlineStatus } from "../mappers/order.mapper";
 import { findPrivateCheckout } from "../repositories/online-checkout.repository";
 import { readCheckoutBrowser } from "../server/checkout-cookie";
-import type { CheckoutMode } from "../types/checkout.types";
-import { canRestartOnlineOrder, canShopAgain } from "../utils/payment-policy";
+import type { CheckoutEntry, CheckoutMode } from "../types/checkout.types";
+import { canShopAgain } from "../utils/payment-policy";
 
 export function currentCheckoutMode(): CheckoutMode {
   if (readPaymentTerms()) {
@@ -19,16 +20,25 @@ export async function getPrivateCheckout(reference?: string) {
   return hash ? await findPrivateCheckout(hash, reference) : null;
 }
 
-export async function getCheckoutEntry(after?: string) {
-  const current = await getPrivateCheckout();
-  if (!current) {
-    return { mode: currentCheckoutMode() };
+export async function getCheckoutEntry(restartFrom?: string): Promise<CheckoutEntry> {
+  try {
+    const current = await getPrivateCheckout();
+    if (!current) {
+      return {};
+    }
+    const status = toOnlineStatus(current, new Date());
+    const canRestart = status?.canRestart === true;
+    if (canRestart || canShopAgain(current)) {
+      return {
+        previousOrder: { reference: current.reference, paid: !canRestart },
+        restartItems: canRestart && restartFrom === current.reference ? current.items : undefined,
+      };
+    }
+    return {
+      previousPayment: { reference: current.reference, canResume: status?.canResume === true },
+    };
+  } catch {
+    console.error("[orders] previous checkout lookup failed");
+    return { unavailable: true };
   }
-  if (after === current.reference && canRestartOnlineOrder(current)) {
-    return { mode: currentCheckoutMode(), after: current.reference, restartItems: current.items };
-  }
-  if (canShopAgain(current)) {
-    return { mode: currentCheckoutMode(), after: current.reference };
-  }
-  return { recover: current.reference };
 }

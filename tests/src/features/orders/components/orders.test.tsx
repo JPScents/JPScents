@@ -1,5 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { CheckoutEntry } from "@/features/orders";
 
 const mocks = vi.hoisted(() => ({
   submitOrder: vi.fn(),
@@ -79,6 +81,18 @@ const adminOrder = {
   events: [],
 };
 
+const manualCheckout = {
+  cart: { ...mocks.cart, clearCart: mocks.clearCart },
+  mode: "manual" as const,
+  entry: Promise.resolve({}),
+};
+
+async function renderManualCheckout() {
+  await act(async () => {
+    render(<Checkout {...manualCheckout} />);
+  });
+}
+
 describe("order presentations", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(cleanup);
@@ -91,13 +105,13 @@ describe("order presentations", () => {
           finish = resolve;
         }),
     );
-    render(<Checkout cart={{ ...mocks.cart, clearCart: mocks.clearCart }} />);
+    await renderManualCheckout();
 
-    const placeOrder = screen.getByRole("button", { name: "Place order" });
+    const placeOrder = await screen.findByRole("button", { name: "Place order" });
     fireEvent.click(placeOrder);
     expect(placeOrder).toBeDisabled();
     fireEvent.click(placeOrder);
-    expect(mocks.submitOrder).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.submitOrder).toHaveBeenCalledTimes(1));
 
     finish({ errors: { customerName: "Enter your full name." } });
     await waitFor(() =>
@@ -112,12 +126,12 @@ describe("order presentations", () => {
 
   it("preserves the cart and submission key when retrying after an order error", async () => {
     mocks.submitOrder.mockResolvedValue({ error: "Please try again." });
-    render(<Checkout cart={{ ...mocks.cart, clearCart: mocks.clearCart }} />);
+    await renderManualCheckout();
 
     fireEvent.change(screen.getByRole("textbox", { name: /Full name/ }), {
       target: { value: "Ada" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Place order" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Place order" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Please try again."));
     const key = mocks.submitOrder.mock.calls[0][2];
     expect(key).toMatch(/^[0-9a-f-]{36}$/);
@@ -137,8 +151,8 @@ describe("order presentations", () => {
     mocks.submitOrder
       .mockRejectedValueOnce(new Error("Network failed"))
       .mockResolvedValueOnce({ error: "Please try again." });
-    render(<Checkout cart={{ ...mocks.cart, clearCart: mocks.clearCart }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Place order" }));
+    await renderManualCheckout();
+    fireEvent.click(await screen.findByRole("button", { name: "Place order" }));
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent("Unable to place this order"),
     );
@@ -149,8 +163,8 @@ describe("order presentations", () => {
     await screen.findByRole("button", { name: "Place order" });
   });
 
-  it("clears the previous city and custom city when the delivery state changes", () => {
-    render(<Checkout cart={{ ...mocks.cart, clearCart: mocks.clearCart }} />);
+  it("clears the previous city and custom city when the delivery state changes", async () => {
+    await renderManualCheckout();
     const state = screen.getByRole("combobox", { name: "State" });
     const city = screen.getByRole("combobox", { name: "City" });
     expect(city).toBeDisabled();
@@ -165,6 +179,24 @@ describe("order presentations", () => {
     expect(screen.queryByRole("textbox", { name: /City name/ })).not.toBeInTheDocument();
     fireEvent.change(city, { target: { value: "OTHER" } });
     expect(screen.getByRole("textbox", { name: /City name/ })).toHaveValue("");
+  });
+
+  it("shows the cart and keeps entered details when an earlier payment blocks Pay", async () => {
+    const { promise, resolve } = Promise.withResolvers<CheckoutEntry>();
+    await act(async () => {
+      render(<Checkout {...manualCheckout} mode="online" entry={promise} />);
+    });
+
+    const name = screen.getByRole("textbox", { name: "Full name" });
+    fireEvent.change(name, { target: { value: "Ada" } });
+    expect(screen.getByRole("region", { name: "Order summary" })).toHaveTextContent("Quiet Fig");
+
+    await act(async () => {
+      resolve({ previousPayment: { reference: "JP-ABCDEFG", canResume: false } });
+    });
+    expect(await screen.findByRole("button", { name: "Check payment status" })).toBeEnabled();
+    expect(name).toHaveValue("Ada");
+    expect(screen.queryByRole("button", { name: /^Pay\b/ })).not.toBeInTheDocument();
   });
 
   it("renders privacy-safe recovery and disables an invalid WhatsApp handoff", () => {

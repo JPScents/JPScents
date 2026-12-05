@@ -234,7 +234,7 @@ describe("cart operations and presentation", () => {
     resolveCart.mockRejectedValueOnce(new Error("Offline"));
     render(
       <CartProvider>
-        <Checkout />
+        <Checkout mode="manual" entry={Promise.resolve({})} />
       </CartProvider>,
     );
     expect(screen.queryByRole("form")).not.toBeInTheDocument();

@@ -13,4 +13,8 @@ export { isOrderReference } from "./parsers/order-submission.parser";
 export { requestPaymentVerification } from "./repositories/payment-attempt.repository";
 export { writeConfirmationCookie } from "./server/confirmation-cookie";
 export { recheckPayment, sweepDuePayments } from "./services/online-payment.service";
-export { getCheckoutEntry, getPrivateCheckout } from "./services/private-checkout.service";
+export {
+  currentCheckoutMode,
+  getCheckoutEntry,
+  getPrivateCheckout,
+} from "./services/private-checkout.service";

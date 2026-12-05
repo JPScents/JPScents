@@ -34,3 +34,10 @@ export type DeliveryRateChange =
   | ({ kind: "state" } & DeliveryStateRate);
 
 export type CheckoutMode = "manual" | "online" | "paused";
+
+export type CheckoutEntry = {
+  previousOrder?: { reference: string; paid: boolean };
+  restartItems?: OrderCartLine[];
+  previousPayment?: { reference: string; canResume: boolean };
+  unavailable?: true;
+};

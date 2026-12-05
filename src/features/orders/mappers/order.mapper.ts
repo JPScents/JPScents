@@ -36,7 +36,10 @@ function toOrderItems(order: PublicOrderRecord, imageUrls: OrderImageUrls) {
   });
 }
 
-function toOnlineStatus(order: PublicOrderRecord, now: Date): OnlineOrderStatus | undefined {
+export function toOnlineStatus(
+  order: Pick<PublicOrderRecord, "onlineCheckout" | "status" | "stockRestoredAt">,
+  now: Date,
+): OnlineOrderStatus | undefined {
   const checkout = order.onlineCheckout;
   if (!checkout) {
     return undefined;

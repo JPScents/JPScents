@@ -7,12 +7,13 @@ import { formatNairaFromMinor } from "@/shared/utils/format-naira";
 
 import { useCheckout } from "../hooks/useCheckout";
 import type { CheckoutCart, CheckoutForm } from "../types";
-import type { CheckoutMode } from "../types/checkout.types";
+import type { CheckoutEntry, CheckoutMode } from "../types/checkout.types";
 import {
   CUSTOM_CITY_MAX_LENGTH,
   nigeriaStates,
   OTHER_CITY_VALUE,
 } from "../constants/nigeria-locations";
+import { CheckoutPayment } from "./CheckoutPayment";
 import { OrderSummary } from "./OrderSummary";
 
 function Fields({
@@ -76,19 +77,20 @@ function Fields({
 
 export function Checkout({
   cart,
-  mode = "manual",
-  after,
+  mode,
+  entry,
   supportUrl,
 }: {
   cart: CheckoutCart;
-  mode?: CheckoutMode;
-  after?: string;
+  mode: CheckoutMode;
+  entry: Promise<CheckoutEntry>;
   supportUrl?: string;
 }) {
   const {
     form,
     errors,
     message,
+    recovered,
     pending,
     cities,
     update,
@@ -98,7 +100,7 @@ export function Checkout({
     quoteError,
     quotePending,
     retryQuote,
-  } = useCheckout(cart, mode, after);
+  } = useCheckout(cart, mode, entry);
   const online = mode === "online";
   if (!cart.items.length || cart.hasInvalidLines) {
     return (
@@ -113,6 +115,9 @@ export function Checkout({
         >
           Return to Cart
         </Link>
+        <div className="mt-4">
+          <CheckoutPayment entry={entry} />
+        </div>
       </section>
     );
   }
@@ -303,18 +308,20 @@ export function Checkout({
               {message}
             </p>
           ) : null}
-          <button
-            disabled={pending || mode === "paused" || (online && !quote)}
-            className="h-14 w-full bg-jp-text-primary text-sm font-bold uppercase tracking-[.08em] text-jp-surface disabled:opacity-50"
-          >
-            {pending
-              ? "Saving order…"
-              : online
-                ? quote
-                  ? `Pay ${formatNairaFromMinor(quote.totalMinor)}`
-                  : "Pay"
-                : "Place order"}
-          </button>
+          <CheckoutPayment entry={entry} recovered={recovered}>
+            <button
+              disabled={pending || mode === "paused" || (online && !quote)}
+              className="h-14 w-full bg-jp-text-primary text-sm font-bold uppercase tracking-[.08em] text-jp-surface disabled:opacity-50"
+            >
+              {pending
+                ? "Saving order…"
+                : online
+                  ? quote
+                    ? `Pay ${formatNairaFromMinor(quote.totalMinor)}`
+                    : "Pay"
+                  : "Place order"}
+            </button>
+          </CheckoutPayment>
           <div className="flex justify-between gap-4 text-xs text-jp-text-secondary">
             <Link href={siteConfig.routes.cart}>← Return to Cart</Link>
             {online ? <span>Secure payment on Paystack</span> : null}

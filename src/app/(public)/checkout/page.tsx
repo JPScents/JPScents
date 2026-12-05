@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 
-import { getCheckoutEntry, isOrderReference } from "@/features/orders/server";
+import { CheckoutPayment } from "@/features/orders/client";
+import { currentCheckoutMode, getCheckoutEntry, isOrderReference } from "@/features/orders/server";
 
 import { Checkout } from "./_components/Checkout";
 
@@ -17,16 +17,15 @@ export default async function CheckoutPage({
   searchParams: Promise<{ after?: string | string[] }>;
 }) {
   const { after } = await searchParams;
-  const entry = await getCheckoutEntry(isOrderReference(after) ? after : undefined);
-  if ("recover" in entry && entry.recover) {
-    redirect(`/checkout/confirm/recover?order=${entry.recover}`);
-  }
+  const restartFrom = isOrderReference(after) ? after : undefined;
+  const entry = getCheckoutEntry(restartFrom);
+  const mode = currentCheckoutMode();
   const businessNumber = process.env.JP_SCENTS_WHATSAPP_NUMBER;
   const supportUrl =
     businessNumber && /^\d{7,15}$/.test(businessNumber)
       ? `https://wa.me/${businessNumber}`
       : undefined;
-  if (entry.mode === "paused") {
+  if (mode === "paused") {
     return (
       <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
         <h1 className="font-display text-5xl">Online checkout is paused</h1>
@@ -41,15 +40,11 @@ export default async function CheckoutPage({
             </a>
           ) : null}
         </div>
+        <div className="mt-5">
+          <CheckoutPayment entry={entry} />
+        </div>
       </section>
     );
   }
-  return (
-    <Checkout
-      mode={entry.mode ?? "paused"}
-      after={entry.after}
-      restartItems={entry.restartItems}
-      supportUrl={supportUrl}
-    />
-  );
+  return <Checkout mode={mode} entry={entry} restartFrom={restartFrom} supportUrl={supportUrl} />;
 }
