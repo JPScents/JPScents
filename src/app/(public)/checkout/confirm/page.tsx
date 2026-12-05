@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
 import { Confirmation } from "@/features/orders/client";
 import {
   getOrderConfirmation,
+  getPaidCheckoutPurchase,
   getPrivateCheckout,
   isOrderReference,
   readConfirmationCookie,
 } from "@/features/orders/server";
+
+import { ClearPaidCart } from "./_components/ClearPaidCart";
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false },
@@ -30,10 +34,23 @@ export default async function ConfirmationPage({
       }
     }
   }
+  const confirmedOrder = order && (!reference || reference === order.reference) ? order : null;
   return (
-    <Confirmation
-      order={order && (!reference || reference === order.reference) ? order : null}
-      businessNumber={process.env.JP_SCENTS_WHATSAPP_NUMBER}
-    />
+    <>
+      <Confirmation order={confirmedOrder} businessNumber={process.env.JP_SCENTS_WHATSAPP_NUMBER} />
+      {confirmedOrder?.online?.phase === "paid" ? (
+        <Suspense fallback={null}>
+          <PaidCheckout reference={confirmedOrder.reference} />
+        </Suspense>
+      ) : null}
+    </>
   );
+}
+
+async function PaidCheckout({ reference }: { reference: string }) {
+  const purchase = await getPaidCheckoutPurchase(reference).catch(() => {
+    console.error("[orders] paid cart reconciliation failed");
+    return null;
+  });
+  return purchase ? <ClearPaidCart purchase={purchase} /> : null;
 }

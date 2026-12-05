@@ -163,6 +163,10 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   expect(await orderCount()).toBe(0);
   await expect(page.getByLabel("Email", { exact: true })).toHaveValue("guest@example.test");
   await expect(page.getByRole("region", { name: "Order summary" })).toContainText("₦150");
+  const submittedCart = await page.evaluate(() => localStorage.getItem("jpscents.cart"));
+  if (!submittedCart) {
+    throw new Error("Expected the saved original cart.");
+  }
 
   let lostResponse = false;
   await page.route("**/checkout", async (route) => {
@@ -224,10 +228,7 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   const recoveryTab = await context.newPage();
   try {
     await recoveryTab.goto("/checkout");
-    await expect(
-      recoveryTab.getByRole("heading", { name: "Your cart needs attention." }),
-    ).toBeVisible();
-    const recoveredStatus = recoveryTab.getByRole("link", { name: "View order status" });
+    const recoveredStatus = recoveryTab.getByRole("link", { name: "Continue checkout" });
     await expect(recoveredStatus).toHaveAttribute("href", recoveryUrl);
     await recoveredStatus.click();
     await recoveryTab.route("https://checkout.paystack.com/**", (route) =>
@@ -243,15 +244,19 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
     );
     await recoveryTab.goto(callback);
     await expect(recoveryTab.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
+    await expect(recoveryTab.getByRole("link", { name: "Open cart, 0 items" })).toBeVisible();
     await expect(recoveryTab.getByText("1 Synthetic Street")).toHaveCount(0);
   } finally {
     await recoveryTab.close();
   }
 
-  await pay.click();
-  await expect(page.getByText("This order is already paid.")).toBeVisible();
-  await expect(page).toHaveURL(`${origin}/checkout`);
-  await expect(orderStatus).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open cart, 0 items" })).toBeVisible();
+  await page.evaluate((cart) => localStorage.setItem("jpscents.cart", cart), submittedCart);
+  await page.reload();
+  await expect(page.getByRole("link", { name: "View order", exact: true })).toHaveAttribute(
+    "href",
+    recoveryUrl,
+  );
   await expect(pay).toHaveCount(0);
   expect(await orderCount()).toBe(1);
   expect(await db.orderStatusEvent.count({ where: { orderId: saved.id, toStatus: "PAID" } })).toBe(
@@ -277,7 +282,7 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   }
 });
 
-test("an expired payment protects its own retry and leaves a different cart free to pay", async ({
+test("Back and Paystack Close preserve the cart and an unconfirmed expiry cannot start over", async ({
   page,
 }) => {
   const previous = await perfume("expired-checkout", 1, "Previous perfume");
@@ -289,7 +294,10 @@ test("an expired payment protects its own retry and leaves a different cart free
     update: { overrideMinor: 20_000 },
   });
   await page.route("https://checkout.paystack.com/**", (route) =>
-    route.fulfill({ contentType: "text/html", body: "<h1>Synthetic Paystack checkout</h1>" }),
+    route.fulfill({
+      contentType: "text/html",
+      body: `<h1>Synthetic Paystack checkout</h1><a href="${origin}/checkout">Close</a>`,
+    }),
   );
 
   await page.goto("/perfumes/expired-checkout");
@@ -311,11 +319,19 @@ test("an expired payment protects its own retry and leaves a different cart free
     where: { items: { some: { perfumeVariantId: variant.id } } },
   });
   const attempt = await db.paymentAttempt.findFirstOrThrow({ where: { orderId: saved.id } });
-  await page.goto("/checkout");
-  await expect(page.getByRole("link", { name: "View order status" })).toHaveAttribute(
-    "href",
-    `/checkout/confirm/recover?order=${saved.reference}`,
-  );
+  const recoveryUrl = `/checkout/confirm/recover?order=${saved.reference}`;
+  const continueCheckout = page.getByRole("link", { name: "Continue checkout", exact: true });
+  const hostedCheckout = page.url();
+  await page.goBack();
+  await expect(continueCheckout).toHaveAttribute("href", recoveryUrl);
+  await expect(page.getByRole("link", { name: "Return to cart", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("jpscents.cart"))).toBe(submittedCart);
+  await continueCheckout.click();
+  await page.getByRole("button", { name: "Continue to Paystack", exact: true }).click();
+  await expect(page).toHaveURL(hostedCheckout);
+  await page.getByRole("link", { name: "Close", exact: true }).click();
+  await expect(continueCheckout).toHaveAttribute("href", recoveryUrl);
+  expect(await page.evaluate(() => localStorage.getItem("jpscents.cart"))).toBe(submittedCart);
   expect(await db.perfumeVariant.findUniqueOrThrow({ where: { id: variant.id } })).toMatchObject({
     quantity: 0,
   });
@@ -339,19 +355,12 @@ test("an expired payment protects its own retry and leaves a different cart free
     stockRestoredAt: expect.any(Date),
   });
 
-  await page.evaluate((cart) => localStorage.setItem("jpscents.cart", cart), submittedCart);
   await page.reload();
-  await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
-  await fillGuestCheckout(page);
-  await expect(page.getByRole("link", { name: "View order status" })).toHaveCount(0);
-  await page.getByRole("button", { name: /^Pay / }).click();
-  await expect(
-    page.getByRole("alert").filter({ hasText: "We couldn’t confirm payment for this order yet" }),
-  ).toBeVisible();
-  await expect(page.getByRole("link", { name: "View order status" })).toHaveAttribute(
-    "href",
-    `/checkout/confirm/recover?order=${saved.reference}`,
-  );
+  const checkPaymentStatus = page.getByRole("link", { name: "Check payment status", exact: true });
+  await expect(checkPaymentStatus).toHaveAttribute("href", recoveryUrl);
+  await checkPaymentStatus.click();
+  await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Start over" })).toHaveCount(0);
   expect(await db.paymentAttempt.count({ where: { orderId: saved.id } })).toBe(1);
   expect(await db.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).toMatchObject({
     closedAt: null,
@@ -365,15 +374,15 @@ test("an expired payment protects its own retry and leaves a different cart free
   const summary = page.getByRole("region", { name: "Order summary" });
   await expect(summary).toContainText("Current perfume");
   await expect(summary).toContainText("Previous perfume");
-  const orderStatus = page.getByRole("link", { name: "View order status" });
-  await expect(orderStatus).toHaveCount(0);
+  await expect(continueCheckout).toHaveCount(0);
+  await expect(checkPaymentStatus).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Pay", exact: true })).toBeVisible();
   await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
   await fillGuestCheckout(page);
   await page.getByLabel("Delivery address").fill("2 Synthetic Street");
   const pay = page.getByRole("button", { name: /^Pay / });
   await expect(pay).toBeEnabled();
-  await expect(orderStatus).toHaveCount(0);
+  await expect(continueCheckout).toHaveCount(0);
   await pay.click();
   await expect(page.getByRole("heading", { name: "Synthetic Paystack checkout" })).toBeVisible();
   expect(

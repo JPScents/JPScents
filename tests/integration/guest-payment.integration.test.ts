@@ -65,7 +65,6 @@ const terms: PaymentTerms = {
   payableSeconds: 120,
   graceSeconds: 60,
   followUpSeconds: 86_400,
-  unpaidClosureStatus: "failed",
   captureClosesSession: true,
 };
 const hostedUrl = "https://checkout.paystack.com/synthetic";
@@ -656,7 +655,7 @@ describe("PostgreSQL approved acceptance", () => {
     expect(await stock(paid.variantId)).toBe(1);
   });
 
-  it("keeps a decline on the published session and restores early only with verified closure", async () => {
+  it("keeps a published decline unresolved even after the stock hold expires", async () => {
     const f = await enroll();
     const attempt = await expose(f);
     const failed: PaystackTransaction = {
@@ -683,17 +682,33 @@ describe("PostgreSQL approved acceptance", () => {
       data: { verificationLeaseUntil: null },
     });
     await verify(attempt.reference, failed);
+    expect(await releaseOnlineHold(f.orderId)).toBe(false);
+    await observer.paymentAttempt.update({
+      where: { id: attempt.id },
+      data: { closedAt: new Date(), nextCheckAt: null, verificationLeaseUntil: null },
+    });
+    expect(await releaseOnlineHold(f.orderId)).toBe(false);
+    await paymentWindow(f, true);
     expect(await releaseOnlineHold(f.orderId)).toBe(true);
     expect(await releaseOnlineHold(f.orderId)).toBe(false);
     expect(await stock(f.variantId)).toBe(2);
     const previous = (await findPrivateCheckout(f.browserHash))!;
-    expect(canRestartOnlineOrder(previous)).toBe(true);
+    expect(canRestartOnlineOrder(previous)).toBe(false);
     const nextQuote = await quoteFor(f);
     const next = await createOrderWithStockDeduction(f.lines, f.input, {
       ...nextQuote,
       after: previous.reference,
     });
-    expect(next).toMatchObject({ duplicate: false, order: { status: "AWAITING_PAYMENT" } });
+    expect(next).toMatchObject({ error: expect.stringContaining("still being resolved") });
+    const lease = await claimVerification(attempt.reference);
+    expect(lease).not.toBeNull();
+    await recordPaymentVerification(lease!, failed, false);
+    expect(
+      await observer.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } }),
+    ).toMatchObject({
+      closedAt: null,
+      nextCheckAt: expect.any(Date),
+    });
     expect(await observer.order.findUniqueOrThrow({ where: { id: f.orderId } })).toMatchObject({
       status: "CANCELLED",
     });
@@ -812,5 +827,15 @@ describe("PostgreSQL approved acceptance", () => {
       }),
     ).toBe(1);
     expect(canRestartOnlineOrder((await findPrivateCheckout(f.browserHash))!)).toBe(true);
+    await observer.paymentAttempt.update({
+      where: { id: attempt.id },
+      data: {
+        closedAt: new Date(cutoff.getTime() - 1),
+        nextCheckAt: null,
+        verificationLeaseUntil: null,
+      },
+    });
+    expect(canRestartOnlineOrder((await findPrivateCheckout(f.browserHash))!)).toBe(false);
+    expect(await claimVerification(attempt.reference)).toMatchObject({ id: attempt.id });
   });
 });

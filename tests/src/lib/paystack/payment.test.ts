@@ -60,6 +60,7 @@ describe("Paystack transport", () => {
         reference,
         channels: ["card", "bank"],
         callback_url: `${origin}/checkout/confirm/return`,
+        metadata: { cancel_action: `${origin}/checkout` },
       });
       response({ reference, authorization_url: "https://example.test/synthetic" });
       await expect(initializePaystack(input)).resolves.toBeNull();

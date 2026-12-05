@@ -27,7 +27,8 @@ globalThis.fetch = async (resource, init) => {
       request.currency !== "NGN" ||
       !/^\d+$/.test(request.amount) ||
       JSON.stringify(request.channels) !== '["card","bank"]' ||
-      request.callback_url !== "http://localhost:3000/checkout/confirm/return"
+      request.callback_url !== "http://localhost:3000/checkout/confirm/return" ||
+      request.metadata?.cancel_action !== "http://localhost:3000/checkout"
     ) {
       return Response.json({ status: false }, { status: 422 });
     }

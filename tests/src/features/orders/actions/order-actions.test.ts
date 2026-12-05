@@ -145,7 +145,6 @@ describe("online admission boundary", () => {
       PAYSTACK_TEST_MAX_AMOUNT_KOBO: "1000000",
       PAYSTACK_TEST_PAYABLE_SECONDS: "1800",
       PAYSTACK_TEST_GRACE_SECONDS: "300",
-      PAYSTACK_TEST_UNPAID_CLOSURE_STATUS: "failed",
       PAYSTACK_TEST_CAPTURE_CLOSES_SESSION: "true",
     })) {
       vi.stubEnv(name, value);

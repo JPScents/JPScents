@@ -9,15 +9,14 @@ import { findPrivateCheckout } from "../repositories/online-checkout.repository"
 import { readCheckoutBrowser } from "../server/checkout-cookie";
 import { writeConfirmationCookie } from "../server/confirmation-cookie";
 import { recheckPayment, startOrResumePayment } from "../services/online-payment.service";
-import { getPreviousPurchase } from "../services/private-checkout.service";
+import { getCheckoutRecovery } from "../services/private-checkout.service";
 
 export async function getPurchaseStatus(lines: unknown, purchaseId?: unknown) {
   const cart = parseCheckoutLines(lines);
   if (!cart || (purchaseId !== undefined && !isCheckoutPurchaseId(purchaseId))) {
     return undefined;
   }
-  const order = await getPreviousPurchase(cart, purchaseId?.toLowerCase());
-  return order?.reference;
+  return await getCheckoutRecovery(cart, purchaseId?.toLowerCase());
 }
 
 export async function refreshPrivatePayment(reference: unknown) {

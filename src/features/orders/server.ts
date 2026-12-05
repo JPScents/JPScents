@@ -16,6 +16,7 @@ export { recheckPayment, sweepDuePayments } from "./services/online-payment.serv
 export {
   currentCheckoutMode,
   getCheckoutEntry,
+  getPaidCheckoutPurchase,
   getPrivateCheckoutByPayment,
   getPrivateCheckout,
 } from "./services/private-checkout.service";

@@ -113,6 +113,7 @@ export async function initializePaystack(input: {
     currency: "NGN",
     channels: ["card", "bank"],
     callback_url: callback,
+    metadata: { cancel_action: new URL("/checkout", callback).href },
   });
   const data = record(result?.data);
   const url = data?.authorization_url;

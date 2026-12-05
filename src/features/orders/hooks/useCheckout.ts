@@ -10,7 +10,12 @@ import { quoteCheckout } from "../actions/quote-checkout.action";
 import { submitOrder } from "../actions/submit-order.action";
 import { nigeriaLocations } from "../constants/nigeria-locations";
 import type { CheckoutCart, CheckoutForm } from "../types";
-import type { CheckoutMode, CheckoutPaymentIssue, CheckoutQuote } from "../types/checkout.types";
+import type {
+  CheckoutMode,
+  CheckoutPaymentIssue,
+  CheckoutQuote,
+  CheckoutRecovery,
+} from "../types/checkout.types";
 import { isNigerianState } from "../validators/delivery-location.validator";
 
 export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
@@ -21,9 +26,9 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
     items: CheckoutCart["items"];
     issue: CheckoutPaymentIssue;
   }>();
-  const [unavailablePurchase, setUnavailablePurchase] = useState<{
+  const [savedPurchase, setSavedPurchase] = useState<{
     items: CheckoutCart["items"];
-    reference: string;
+    recovery?: CheckoutRecovery;
   }>();
   const [pending, start] = useTransition();
   const submissionKey = useRef<string | null>(null);
@@ -46,26 +51,47 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   const [quoteVersion, retryQuote] = useState(0);
   const { items, purchaseId, hasInvalidLines } = cart;
   const paymentIssue = payment?.items === items ? payment.issue : undefined;
-  const unavailableReference =
-    unavailablePurchase?.items === items ? unavailablePurchase.reference : undefined;
+  const recovery = savedPurchase?.items === items ? savedPurchase.recovery : undefined;
+  const checkingRecovery = mode === "online" && items.length > 0 && savedPurchase?.items !== items;
   useEffect(() => {
-    if (!hasInvalidLines || !items.length) {
+    if (mode !== "online" || !items.length) {
       return;
     }
     let current = true;
-    void getPurchaseStatus(items, purchaseId)
-      .then((reference) => {
-        if (current && reference) {
-          setUnavailablePurchase({ items, reference });
+    let requestCount = 0;
+    const loadRecovery = async () => {
+      const request = ++requestCount;
+      try {
+        const recovery = await getPurchaseStatus(items, purchaseId);
+        if (current && request === requestCount) {
+          setSavedPurchase({ items, recovery });
         }
-      })
-      .catch(() => console.error("[orders] checkout recovery lookup failed"));
+      } catch {
+        console.error("[orders] checkout recovery lookup failed");
+        if (current && request === requestCount) {
+          setSavedPurchase({ items });
+        }
+      }
+    };
+    const restoreAfterBack = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void loadRecovery();
+      }
+    };
+    void loadRecovery();
+    window.addEventListener("pageshow", restoreAfterBack);
     return () => {
       current = false;
+      window.removeEventListener("pageshow", restoreAfterBack);
     };
-  }, [hasInvalidLines, items, purchaseId]);
+  }, [items, mode, purchaseId]);
   const quoteKey = JSON.stringify([form.deliveryState, items, purchaseId, quoteVersion]);
-  const shouldQuote = mode === "online" && isNigerianState(form.deliveryState) && items.length > 0;
+  const shouldQuote =
+    mode === "online" &&
+    !recovery &&
+    !hasInvalidLines &&
+    isNigerianState(form.deliveryState) &&
+    items.length > 0;
   useEffect(() => {
     if (!shouldQuote) {
       return;
@@ -109,6 +135,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
     event.preventDefault();
     if (
       submitting.current ||
+      recovery ||
       paymentIssue?.paid ||
       mode === "paused" ||
       (mode === "online" && !quote)
@@ -157,7 +184,9 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
           setMessage("Unable to display your order. Check your order status before trying again.");
           return;
         }
-        cart.clearCart(items);
+        if (mode === "manual") {
+          cart.clearCart({ items, purchaseId });
+        }
         if ("paymentUrl" in result && result.paymentUrl) {
           window.location.assign(result.paymentUrl);
           return;
@@ -175,7 +204,8 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
     errors,
     message,
     paymentIssue,
-    unavailableReference,
+    recovery,
+    checkingRecovery,
     pending,
     cities,
     update,

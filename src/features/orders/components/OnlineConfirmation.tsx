@@ -33,6 +33,9 @@ function statusDescription(status: OnlineOrderStatus) {
   if (status.phase === "review" || status.needsStaff) {
     return "JPScents staff need to check this payment. Contact support with your order reference.";
   }
+  if (status.canResume) {
+    return "Your order is saved. Continue to Paystack when you’re ready to pay.";
+  }
   return "Paystack may still be processing your payment. You can close this page. JPScents will keep checking.";
 }
 
@@ -109,7 +112,9 @@ export function OnlineConfirmation({
       <div>
         <p className="text-sm font-semibold text-jp-olive">Order {reference}</p>
         <div aria-live="polite">
-          <h1 className="mt-4 font-display text-5xl lg:text-7xl">{titles[status.phase]}</h1>
+          <h1 className="mt-4 font-display text-5xl lg:text-7xl">
+            {status.canResume ? "Continue your payment" : titles[status.phase]}
+          </h1>
           <p className="mt-5 max-w-xl leading-7 text-jp-text-secondary">
             {statusDescription(status)}
           </p>
@@ -125,19 +130,14 @@ export function OnlineConfirmation({
               Continue to Paystack
             </button>
           ) : null}
-          {status.phase !== "paid" && !status.canRestart ? (
-            <button
-              type="button"
-              className="border px-4 py-3 text-sm font-semibold"
-              onClick={refresh}
-              disabled={pending}
-            >
+          {status.phase !== "paid" && !status.canRestart && !status.canResume ? (
+            <button type="button" className="btn-primary" onClick={refresh} disabled={pending}>
               {pending ? "Checking…" : "Check payment status"}
             </button>
           ) : null}
           {status.canRestart ? (
             <Link href={`/checkout?after=${reference}`} className="btn-primary">
-              Start a new order
+              Start over
             </Link>
           ) : null}
           {status.phase === "paid" ? (
@@ -148,19 +148,21 @@ export function OnlineConfirmation({
               Browse Perfumes
             </Link>
           ) : null}
+          {status.phase !== "paid" ? (
+            <Link href={siteConfig.routes.cart} className="self-center text-sm underline">
+              Return to cart
+            </Link>
+          ) : null}
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-jp-text-secondary">
           {supportUrl ? (
-            <a
-              href={supportUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="border px-4 py-3 text-sm font-semibold"
-            >
+            <a href={supportUrl} target="_blank" rel="noreferrer" className="underline">
               Contact JPScents
             </a>
           ) : null}
           <button
             type="button"
-            className="border px-4 py-3 text-sm font-semibold"
+            className="underline"
             onClick={async () => {
               try {
                 await navigator.clipboard.writeText(reference);

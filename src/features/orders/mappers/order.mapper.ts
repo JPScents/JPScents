@@ -12,7 +12,9 @@ import type {
 } from "../types";
 import {
   canDispatchOnlineOrder,
+  canResumeOnlineOrder,
   canRestartOnlineOrder,
+  hasClosedPaymentSession,
   hasOpenPaymentIssue,
 } from "../utils/payment-policy";
 
@@ -42,7 +44,10 @@ function toOnlineStatus(order: PublicOrderRecord, now: Date): OnlineOrderStatus 
     return undefined;
   }
   const issueOpen = hasOpenPaymentIssue(checkout.attempts);
-  const unresolved = checkout.attempts.some((attempt) => !attempt.closedAt) || issueOpen;
+  const unresolved =
+    checkout.attempts.some(
+      (attempt) => !hasClosedPaymentSession(attempt, checkout.captureClosesSession),
+    ) || issueOpen;
   const needsStaff = unresolved && now >= checkout.followUpUntil;
   let phase: OnlineOrderStatus["phase"] = "checking";
   if (order.status === "CANCELLED") {
@@ -52,20 +57,11 @@ function toOnlineStatus(order: PublicOrderRecord, now: Date): OnlineOrderStatus 
   } else if (order.status === "PAID" || order.status === "DELIVERED") {
     phase = "paid";
   }
-  const active = checkout.attempts.find((attempt) => attempt.retiredAt === null);
   return {
     deliveryFeeMinor: checkout.deliveryFeeMinor,
     totalMinor: checkout.totalMinor,
     phase,
-    canResume:
-      phase === "checking" &&
-      now < checkout.paymentCutoff &&
-      Boolean(
-        active &&
-        !active.closedAt &&
-        !active.resumeBlocked &&
-        (active.publishedAt || now < checkout.initializeBy),
-      ),
+    canResume: phase === "checking" && canResumeOnlineOrder(order, now),
     canRestart: canRestartOnlineOrder(order),
     needsStaff,
   };
@@ -113,7 +109,7 @@ function toAdminPayment(order: AdminOrderRecord): OnlinePaymentAdmin | undefined
       ),
     attempts: checkout.attempts.map((attempt) => ({
       reference: attempt.reference,
-      closed: Boolean(attempt.closedAt),
+      closed: hasClosedPaymentSession(attempt, checkout.captureClosesSession),
       uncertain: attempt.paymentUncertain || attempt.chargeSignals.length > 0,
       captures: attempt.captures.map((capture) => ({
         transactionId: capture.providerTransactionId,
@@ -160,7 +156,9 @@ export function toAdminOrderRow(order: OrderRowRecord): AdminOrderRow {
           paymentNeedsReview:
             hasOpenPaymentIssue(online.attempts) ||
             (online.followUpUntil <= new Date() &&
-              online.attempts.some((attempt) => !attempt.closedAt)),
+              online.attempts.some(
+                (attempt) => !hasClosedPaymentSession(attempt, online.captureClosesSession),
+              )),
         }
       : {}),
     reference: order.reference,

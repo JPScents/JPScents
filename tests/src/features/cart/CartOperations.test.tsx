@@ -25,8 +25,8 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-vi.mock("@/features/orders/client", () => ({
-  Checkout: () => <form aria-label="Order details" />,
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
 }));
 
 import { CartPreview } from "@/features/cart";
@@ -240,6 +240,6 @@ describe("cart operations and presentation", () => {
     );
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Retry availability check" }));
-    expect(await screen.findByRole("form", { name: "Order details" })).toBeInTheDocument();
+    expect(await screen.findByRole("textbox", { name: "Full name" })).toBeInTheDocument();
   });
 });

@@ -4,6 +4,7 @@ import type { PaymentIssue, Prisma } from "@/db/generated/client";
 import { prisma } from "@/db/prisma";
 import { isReversal, type PaystackTransaction, type RefundLookup } from "@/lib/paystack/payment";
 
+import { hasClosedPaymentSession } from "../utils/payment-policy";
 import { lockOnlineOrder } from "./online-checkout.repository";
 import type { VerificationLease } from "./payment-attempt.repository";
 
@@ -194,12 +195,6 @@ export async function recordPaymentVerification(
       Boolean(facts?.capture && !captureMatches) ||
       (attempt.paymentUncertain && !facts?.capture);
     const passedCutoff = now >= attempt.checkout.paymentCutoff;
-    const unpaidClosed =
-      passedCutoff &&
-      facts?.status === attempt.checkout.unpaidClosureStatus &&
-      !attempt.checkout.attempts.some((item) => item.captures.length) &&
-      !unresolvedFacts &&
-      queuedCharges === 0;
     const capturedClosed =
       passedCutoff &&
       captureMatches &&
@@ -212,7 +207,9 @@ export async function recordPaymentVerification(
         ));
     const staleSignal = attempt.verificationVersion !== lease.verificationVersion;
     const closedAt =
-      attempt.closedAt ?? (!staleSignal && (unpaidClosed || capturedClosed) ? now : null);
+      (hasClosedPaymentSession(attempt, attempt.checkout.captureClosesSession)
+        ? attempt.closedAt
+        : null) ?? (!staleSignal && capturedClosed ? now : null);
     const refundTargets = captures.filter(
       (capture) =>
         capture.refundState !== "PROCESSED" &&

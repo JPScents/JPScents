@@ -11,9 +11,7 @@ import {
   readCartStorage,
   writeCartStorage,
 } from "../storage/cart-storage";
-import type { CartPayload, CartRequestLine, ResolvedCartLine } from "../types";
-
-type Basket = Omit<CartPayload, "version">;
+import type { CartPurchase, CartRequestLine, ResolvedCartLine } from "../types";
 
 type Resolution = {
   items: CartRequestLine[];
@@ -22,26 +20,38 @@ type Resolution = {
   failed: boolean;
 };
 
+function matchesPurchase(cart: CartPurchase, purchase: CartPurchase) {
+  if (cart.purchaseId !== purchase.purchaseId || cart.items.length !== purchase.items.length) {
+    return false;
+  }
+  const quantities = new Map(
+    cart.items.map((line) => [line.perfumeVariantId.toLowerCase(), line.quantity]),
+  );
+  return purchase.items.every(
+    (line) => quantities.get(line.perfumeVariantId.toLowerCase()) === line.quantity,
+  );
+}
+
 export function useCartState() {
-  const [basket, setBasket] = useState<Basket | null>(null);
+  const [basket, setBasket] = useState<CartPurchase | null>(null);
   const items = basket?.items ?? null;
   const [resolution, setResolution] = useState<Resolution | null>(null);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [isOpen, setIsOpen] = useState(false);
   // Event handlers need the latest basket even before React commits a batched update.
-  const currentBasket = useRef<Basket | null>(null);
+  const currentBasket = useRef<CartPurchase | null>(null);
 
   const updateItems = useCallback(
     (
       update: (items: CartRequestLine[]) => CartRequestLine[],
-      restart?: Pick<Basket, "purchaseId">,
+      restart?: Pick<CartPurchase, "purchaseId">,
     ) => {
       const previous = currentBasket.current ?? readCartStorage();
       const items = update(previous.items);
       if (items === previous.items) {
         return;
       }
-      const next: Basket = { items };
+      const next: CartPurchase = { items };
       if (items.length) {
         // Existing carts without an ID still need to recover orders placed before this field existed.
         if (previous.items.length) {
@@ -177,19 +187,15 @@ export function useCartState() {
     [updateItems],
   );
   const clearCart = useCallback(
-    (purchasedItems?: CartRequestLine[]) => {
-      if (purchasedItems) {
-        const submitted = currentBasket.current;
-        if (submitted?.items !== purchasedItems) {
+    (purchase?: CartPurchase) => {
+      if (purchase) {
+        const current = currentBasket.current;
+        if (!current || !matchesPurchase(current, purchase)) {
           return;
         }
         // Pay can finish before this tab receives another tab's storage event.
         const stored = readCartStorage();
-        if (
-          stored.items.length &&
-          (stored.purchaseId !== submitted.purchaseId ||
-            JSON.stringify(stored.items) !== JSON.stringify(purchasedItems))
-        ) {
+        if (stored.items.length && !matchesPurchase(stored, purchase)) {
           currentBasket.current = stored;
           setBasket(stored);
           return;
@@ -200,8 +206,17 @@ export function useCartState() {
     [updateItems],
   );
   const restoreCart = useCallback(
-    (previousPurchase: Basket) =>
-      updateItems((items) => (items.length ? items : previousPurchase.items), previousPurchase),
+    (previousPurchase: CartPurchase) => {
+      if (!currentBasket.current?.items.length) {
+        const stored = readCartStorage();
+        if (stored.items.length) {
+          currentBasket.current = stored;
+          setBasket(stored);
+          return;
+        }
+      }
+      updateItems((items) => (items.length ? items : previousPurchase.items), previousPurchase);
+    },
     [updateItems],
   );
 

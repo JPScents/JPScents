@@ -22,6 +22,9 @@ const mocks = vi.hoisted(() => ({
     ],
     subtotalMinor: 125000,
     hasInvalidLines: false,
+    resolutionState: "idle" as const,
+    refreshCart: vi.fn(),
+    restoreCart: vi.fn(),
   },
 }));
 
@@ -34,6 +37,9 @@ vi.mock("@/features/orders/actions/cancel-order.admin.action", () => ({
 vi.mock("@/features/orders/actions/submit-order.action", () => ({
   submitOrder: mocks.submitOrder,
   changeOrderStatus: vi.fn(),
+}));
+vi.mock("@/features/orders/actions/private-payment.action", () => ({
+  getPurchaseStatus: vi.fn(async () => undefined),
 }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
@@ -193,7 +199,9 @@ describe("order presentations", () => {
     expect(screen.getByRole("region", { name: "Order summary" })).toHaveTextContent("Quiet Fig");
 
     await act(async () => {
-      resolve({ pendingReference: "JP-ABCDEFG" });
+      resolve({
+        recovery: { reference: "JP-ABCDEFG", action: "continue", purchase: { items: [] } },
+      });
     });
     expect(screen.getByRole("button", { name: "Pay" })).toBeVisible();
     expect(name).toHaveValue("Ada");

@@ -14,7 +14,6 @@ export type PaymentTerms = {
   payableSeconds: number;
   graceSeconds: number;
   followUpSeconds: number;
-  unpaidClosureStatus: "failed" | "abandoned";
   captureClosesSession: boolean;
 };
 
@@ -52,7 +51,6 @@ export function readPaymentTerms(): PaymentTerms | null {
   const maximumMinor = positiveInteger(key("MAX_AMOUNT_KOBO"));
   const payableSeconds = positiveInteger(key("PAYABLE_SECONDS"));
   const graceSeconds = positiveInteger(key("GRACE_SECONDS"));
-  const unpaidClosureStatus = key("UNPAID_CLOSURE_STATUS");
   const captureClosure = key("CAPTURE_CLOSES_SESSION");
   if (
     key("CHECKOUT_ENABLED") !== "true" ||
@@ -67,7 +65,6 @@ export function readPaymentTerms(): PaymentTerms | null {
     !payableSeconds ||
     !graceSeconds ||
     INITIALIZATION_SECONDS + payableSeconds + graceSeconds >= MAX_FOLLOW_UP_SECONDS ||
-    (unpaidClosureStatus !== "failed" && unpaidClosureStatus !== "abandoned") ||
     captureClosure !== "true"
   ) {
     return null;
@@ -80,7 +77,6 @@ export function readPaymentTerms(): PaymentTerms | null {
     payableSeconds,
     graceSeconds,
     followUpSeconds: MAX_FOLLOW_UP_SECONDS,
-    unpaidClosureStatus,
     captureClosesSession: captureClosure === "true",
   };
 }

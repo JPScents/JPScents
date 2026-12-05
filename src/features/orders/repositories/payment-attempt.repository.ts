@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { PaymentMode, Prisma } from "@/db/generated/client";
+import { Prisma, type PaymentMode } from "@/db/generated/client";
 import { prisma } from "@/db/prisma";
 
 import { hasOpenPaymentIssue } from "../utils/payment-policy";
@@ -171,22 +171,22 @@ const verificationLeaseSelect = {
 export async function claimVerification(reference: string, force = false) {
   const now = new Date();
   return await prisma.$transaction(async (tx) => {
-    const claimed = await tx.paymentAttempt.updateMany({
-      where: {
-        reference,
-        ...(force ? {} : { nextCheckAt: { lte: now } }),
-        OR: [{ verificationLeaseUntil: null }, { verificationLeaseUntil: { lte: now } }],
-      },
-      data: {
-        verificationLeaseUntil: new Date(now.getTime() + verificationLeaseMs),
-        verificationVersion: { increment: 1 },
-      },
-    });
-    if (!claimed.count) {
+    const leaseUntil = new Date(now.getTime() + verificationLeaseMs);
+    const [claimed] = await tx.$queryRaw<Array<{ id: string }>>`
+      UPDATE "PaymentAttempt" AS a
+      SET "verificationLeaseUntil" = ${leaseUntil}, "verificationVersion" = a."verificationVersion" + 1
+      FROM "OnlineCheckout" AS c
+      WHERE c."orderId" = a."orderId"
+        AND a.reference = ${reference}
+        AND (a."verificationLeaseUntil" IS NULL OR a."verificationLeaseUntil" <= ${now})
+        ${force ? Prisma.empty : Prisma.sql`AND ${verificationDue(now)}`}
+      RETURNING a.id
+    `;
+    if (!claimed) {
       return null;
     }
     return await tx.paymentAttempt.findUniqueOrThrow({
-      where: { reference },
+      where: { id: claimed.id },
       select: verificationLeaseSelect,
     });
   });
@@ -194,16 +194,33 @@ export async function claimVerification(reference: string, force = false) {
 
 export type VerificationLease = NonNullable<Awaited<ReturnType<typeof claimVerification>>>;
 
+// Compare the original closure marker to the verified capture, as the restart policy does.
+export const unprovenPublishedClosure = Prisma.sql`
+  a."publishedAt" IS NOT NULL AND (
+    a."closedAt" IS NULL OR NOT c."captureClosesSession" OR NOT EXISTS (
+      SELECT 1 FROM "PaymentCapture" AS p
+      WHERE p."attemptId" = a.id AND p."verifiedAt" <= a."closedAt"
+    )
+  )
+`;
+
+function verificationDue(now: Date) {
+  return Prisma.sql`(
+    a."nextCheckAt" <= ${now} OR (
+      a."closedAt" IS NOT NULL AND c."followUpUntil" > ${now} AND (${unprovenPublishedClosure})
+    )
+  )`;
+}
+
 export async function listDuePaymentReferences(now: Date, take: number) {
-  return await prisma.paymentAttempt.findMany({
-    where: {
-      nextCheckAt: { lte: now },
-      OR: [{ verificationLeaseUntil: null }, { verificationLeaseUntil: { lte: now } }],
-    },
-    select: { reference: true },
-    orderBy: [{ nextCheckAt: "asc" }, { id: "asc" }],
-    take,
-  });
+  return await prisma.$queryRaw<Array<{ reference: string }>>`
+    SELECT a.reference FROM "PaymentAttempt" AS a
+    JOIN "OnlineCheckout" AS c ON c."orderId" = a."orderId"
+    WHERE ${verificationDue(now)}
+      AND (a."verificationLeaseUntil" IS NULL OR a."verificationLeaseUntil" <= ${now})
+    ORDER BY a."nextCheckAt" ASC, a.id ASC
+    LIMIT ${take}
+  `;
 }
 
 export async function takeDueChargeSignals(attemptId: string) {

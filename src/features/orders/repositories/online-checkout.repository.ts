@@ -39,6 +39,7 @@ export const onlineOrderFacts = {
   holdUntil: true,
   followUpUntil: true,
   fulfilmentHeldAt: true,
+  captureClosesSession: true,
   attempts: { select: paymentAttemptFacts, orderBy: { createdAt: "asc" } },
 } satisfies Prisma.OnlineCheckoutSelect;
 
@@ -160,7 +161,8 @@ export function newOnlineCheckout(
     paymentCutoff: new Date(paymentCutoff),
     holdUntil: new Date(paymentCutoff + terms.graceSeconds * 1000),
     followUpUntil: new Date(now + terms.followUpSeconds * 1000),
-    unpaidClosureStatus: terms.unpaidClosureStatus,
+    // The original schema requires this field. Session closure uses verified payment evidence.
+    unpaidClosureStatus: "failed",
     captureClosesSession: terms.captureClosesSession,
     attempts: { create: { reference: paymentReference() } },
   };

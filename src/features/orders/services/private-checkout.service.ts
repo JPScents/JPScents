@@ -11,8 +11,8 @@ import {
 import { releaseOnlineHold } from "../repositories/online-order-lifecycle.repository";
 import { readCheckoutBrowser } from "../server/checkout-cookie";
 import type { OrderCartLine } from "../types";
-import type { CheckoutEntry, CheckoutMode } from "../types/checkout.types";
-import { canRestartOnlineOrder, canShopAgain } from "../utils/payment-policy";
+import type { CheckoutEntry, CheckoutMode, CheckoutRecovery } from "../types/checkout.types";
+import { canRestartOnlineOrder, canResumeOnlineOrder, canShopAgain } from "../utils/payment-policy";
 import { recheckPayment } from "./online-payment.service";
 
 export function currentCheckoutMode(): CheckoutMode {
@@ -37,6 +37,34 @@ export async function getPreviousPurchase(lines: OrderCartLine[], purchaseId?: s
   return hash ? await findPurchaseCheckout(hash, lines, purchaseId) : null;
 }
 
+type SavedCheckout = NonNullable<Awaited<ReturnType<typeof findPrivateCheckout>>>;
+
+function checkoutPurchase(order: SavedCheckout) {
+  return { items: order.items, purchaseId: checkoutPurchaseId(order.submissionKey) };
+}
+
+function checkoutRecovery(order: SavedCheckout): CheckoutRecovery {
+  let action: CheckoutRecovery["action"] = "check";
+  if (canShopAgain(order)) {
+    action = "view";
+  } else if (canResumeOnlineOrder(order, new Date())) {
+    action = "continue";
+  }
+  return { reference: order.reference, action };
+}
+
+export async function getCheckoutRecovery(lines: OrderCartLine[], purchaseId?: string) {
+  const order = await getPreviousPurchase(lines, purchaseId);
+  if (order && !canRestartOnlineOrder(order)) {
+    return checkoutRecovery(order);
+  }
+}
+
+export async function getPaidCheckoutPurchase(reference: string) {
+  const order = await getPrivateCheckout(reference);
+  return order && canShopAgain(order) ? checkoutPurchase(order) : null;
+}
+
 export async function getCheckoutEntry(restartFrom?: string): Promise<CheckoutEntry> {
   try {
     const current = await getPrivateCheckout(restartFrom);
@@ -44,17 +72,10 @@ export async function getCheckoutEntry(restartFrom?: string): Promise<CheckoutEn
       return {};
     }
     if (canRestartOnlineOrder(current)) {
-      return restartFrom
-        ? {
-            restart: {
-              items: current.items,
-              purchaseId: checkoutPurchaseId(current.submissionKey),
-            },
-          }
-        : {};
+      return restartFrom ? { restart: checkoutPurchase(current) } : {};
     }
     if (!canShopAgain(current)) {
-      return { pendingReference: current.reference };
+      return { recovery: { ...checkoutRecovery(current), purchase: checkoutPurchase(current) } };
     }
     return {};
   } catch {

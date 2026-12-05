@@ -1,4 +1,5 @@
 import type { OrderStatus, PaymentIssue, RefundState } from "@/db/generated/client";
+import type { CartPurchase } from "@/features/cart";
 
 export type OrderCartLine = { perfumeVariantId: string; quantity: number };
 export type CheckoutInput = {
@@ -108,5 +109,8 @@ export type CheckoutCart = {
   }>;
   subtotalMinor: number;
   hasInvalidLines: boolean;
-  clearCart: (purchasedItems: OrderCartLine[]) => void;
+  resolutionState: "loading" | "idle" | "resolving" | "error";
+  refreshCart: () => void;
+  clearCart: (purchase: CartPurchase) => void;
+  restoreCart: (purchase: CartPurchase) => void;
 };

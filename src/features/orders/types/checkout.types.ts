@@ -1,3 +1,5 @@
+import type { CartPurchase } from "@/features/cart";
+
 import type { OrderCartLine } from ".";
 
 export type CheckoutQuoteLine = OrderCartLine & {
@@ -36,8 +38,10 @@ export type DeliveryRateChange =
 export type CheckoutMode = "manual" | "online" | "paused";
 
 export type CheckoutEntry = {
-  pendingReference?: string;
-  restart?: { items: OrderCartLine[]; purchaseId?: string };
+  recovery?: CheckoutRecovery & { purchase: CartPurchase };
+  restart?: CartPurchase;
 };
+
+export type CheckoutRecovery = { reference: string; action: "continue" | "check" | "view" };
 
 export type CheckoutPaymentIssue = { reference: string; paid: boolean };

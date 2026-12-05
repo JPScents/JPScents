@@ -8,7 +8,7 @@ import { formatNairaFromMinor } from "@/shared/utils/format-naira";
 
 import { useCheckout } from "../hooks/useCheckout";
 import type { CheckoutCart, CheckoutForm } from "../types";
-import type { CheckoutEntry, CheckoutMode } from "../types/checkout.types";
+import type { CheckoutEntry, CheckoutMode, CheckoutRecovery } from "../types/checkout.types";
 import {
   CUSTOM_CITY_MAX_LENGTH,
   nigeriaStates,
@@ -16,21 +16,82 @@ import {
 } from "../constants/nigeria-locations";
 import { OrderSummary } from "./OrderSummary";
 
+function orderStatusUrl(reference: string) {
+  return `${siteConfig.routes.checkoutConfirmation}/recover?order=${reference}`;
+}
+
 function OrderStatusLink({ reference }: { reference: string }) {
   return (
-    <Link
-      href={`${siteConfig.routes.checkoutConfirmation}/recover?order=${reference}`}
-      prefetch={false}
-      className="underline"
-    >
+    <Link href={orderStatusUrl(reference)} prefetch={false} className="underline">
       View order status
     </Link>
   );
 }
 
 export function PendingCheckoutStatusLink({ entry }: { entry: Promise<CheckoutEntry> }) {
-  const { pendingReference } = use(entry);
-  return pendingReference ? <OrderStatusLink reference={pendingReference} /> : null;
+  const { recovery } = use(entry);
+  return recovery ? <OrderStatusLink reference={recovery.reference} /> : null;
+}
+
+const recoveryLabels = {
+  continue: { title: "Continue your checkout", action: "Continue checkout" },
+  check: { title: "Check your payment", action: "Check payment status" },
+  view: { title: "Payment confirmed", action: "View order" },
+} satisfies Record<CheckoutRecovery["action"], { title: string; action: string }>;
+
+function CheckoutRecoveryPanel({
+  recovery,
+  restoreCart,
+}: {
+  recovery: CheckoutRecovery;
+  restoreCart?: () => void;
+}) {
+  const labels = recoveryLabels[recovery.action];
+  return (
+    <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
+      <h1 className="font-display text-5xl">{labels.title}</h1>
+      <p className="mt-4 text-jp-text-secondary">
+        {restoreCart ? "Your order details are saved." : "Your items are still in your cart."}
+      </p>
+      <div className="mt-6 flex flex-wrap items-center gap-5">
+        <Link href={orderStatusUrl(recovery.reference)} prefetch={false} className="btn-primary">
+          {labels.action}
+        </Link>
+        <Link href={siteConfig.routes.cart} onClick={restoreCart} className="text-sm underline">
+          Return to cart
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+function CartNeedsAttention() {
+  return (
+    <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
+      <h1 className="font-display text-5xl">Your cart needs attention.</h1>
+      <p className="mt-4 text-jp-text-secondary">
+        Checkout is available once your cart has available perfumes.
+      </p>
+      <Link
+        className="mt-6 inline-block border px-5 py-3 text-sm font-semibold"
+        href={siteConfig.routes.cart}
+      >
+        Return to Cart
+      </Link>
+    </section>
+  );
+}
+
+function EmptyCheckout({ entry, cart }: { entry: Promise<CheckoutEntry>; cart: CheckoutCart }) {
+  const { recovery } = use(entry);
+  return recovery ? (
+    <CheckoutRecoveryPanel
+      recovery={recovery}
+      restoreCart={() => cart.restoreCart(recovery.purchase)}
+    />
+  ) : (
+    <CartNeedsAttention />
+  );
 }
 
 function Fields({
@@ -108,7 +169,8 @@ export function Checkout({
     errors,
     message,
     paymentIssue,
-    unavailableReference,
+    recovery,
+    checkingRecovery,
     pending,
     cities,
     update,
@@ -127,33 +189,45 @@ export function Checkout({
   if (pending) {
     submitLabel = online ? "Starting payment…" : "Saving order…";
   }
-  if (!cart.items.length || cart.hasInvalidLines) {
+  if (recovery) {
+    return <CheckoutRecoveryPanel recovery={recovery} />;
+  }
+  if (cart.resolutionState !== "idle" || (cart.hasInvalidLines && checkingRecovery)) {
+    const failed = cart.resolutionState === "error";
     return (
       <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
-        <h1 className="font-display text-5xl">Your cart needs attention.</h1>
-        <p className="mt-4 text-jp-text-secondary">
-          Checkout is available once your cart has available perfumes.
+        <h1 className="font-display text-6xl">Checkout</h1>
+        <p className="mt-5 text-jp-text-secondary" role={failed ? "alert" : "status"}>
+          {failed
+            ? "Cart availability could not be checked. Try again before Checkout."
+            : "Checking current availability…"}
         </p>
-        <Link
-          className="mt-6 inline-block border px-5 py-3 text-sm font-semibold"
-          href={siteConfig.routes.cart}
-        >
-          Return to Cart
-        </Link>
-        {unavailableReference ? (
-          <div className="mt-4 text-sm">
-            <OrderStatusLink reference={unavailableReference} />
-          </div>
-        ) : null}
-        {!cart.items.length ? (
-          <div className="mt-4 text-sm">
-            <Suspense fallback={null}>
-              <PendingCheckoutStatusLink entry={entry} />
-            </Suspense>
-          </div>
+        {failed ? (
+          <button type="button" onClick={cart.refreshCart} className="mt-3 text-sm underline">
+            Retry availability check
+          </button>
         ) : null}
       </section>
     );
+  }
+  if (!cart.items.length) {
+    return (
+      <Suspense
+        fallback={
+          <p
+            role="status"
+            className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop"
+          >
+            Checking your checkout…
+          </p>
+        }
+      >
+        <EmptyCheckout entry={entry} cart={cart} />
+      </Suspense>
+    );
+  }
+  if (cart.hasInvalidLines) {
+    return <CartNeedsAttention />;
   }
   const resolved = quote
     ? {

@@ -5,6 +5,7 @@ import { prisma } from "@/db/prisma";
 
 import { lockOnlineOrder, unverifiedChargeSignals } from "./online-checkout.repository";
 import { restorePlacedOrderStock } from "./order.repository";
+import { unprovenPublishedClosure } from "./payment-attempt.repository";
 
 const cancellationFacts = {
   order: {
@@ -16,7 +17,6 @@ const cancellationFacts = {
   },
   attempts: {
     select: {
-      closedAt: true,
       publishedAt: true,
       paymentUncertain: true,
       chargeSignals: unverifiedChargeSignals,
@@ -78,7 +78,7 @@ export async function releaseOnlineHold(orderId: string) {
       now >= checkout.paymentCutoff &&
       checkout.attempts.every(
         (attempt) =>
-          (attempt.closedAt || !attempt.publishedAt) &&
+          !attempt.publishedAt &&
           !attempt.paymentUncertain &&
           !attempt.chargeSignals.length &&
           attempt.captures.length === 0,
@@ -167,32 +167,21 @@ export async function cancelRefundedOnlineOrder(orderId: string, adminId: string
 }
 
 export async function recordSweepCompletion(now: Date) {
-  const unresolved = await prisma.paymentAttempt.findFirst({
-    where: {
-      OR: [
-        { publishedAt: { not: null }, closedAt: null },
-        { paymentUncertain: true },
-        { chargeSignals: { some: { processedAt: null } } },
-        {
-          captures: {
-            some: {
-              refundState: { not: "PROCESSED" },
-              OR: [
-                { issue: { not: null } },
-                { refundState: { in: ["PENDING", "PARTIAL", "UNAVAILABLE"] } },
-              ],
-            },
-          },
-        },
-      ],
-    },
-    select: { createdAt: true },
-    orderBy: { createdAt: "asc" },
-  });
-  const oldestUnresolvedAt = unresolved?.createdAt ?? null;
   await prisma.$executeRaw`
     INSERT INTO "PaymentSweep" ("id", "completedAt", "oldestUnresolvedAt")
-    VALUES (1, ${now}, ${oldestUnresolvedAt})
+    SELECT 1, ${now}, MIN(a."createdAt")
+    FROM "PaymentAttempt" AS a
+    JOIN "OnlineCheckout" AS c ON c."orderId" = a."orderId"
+    WHERE (${unprovenPublishedClosure})
+      OR a."paymentUncertain"
+      OR EXISTS (
+        SELECT 1 FROM "PaymentChargeSignal" AS s WHERE s."attemptId" = a.id AND s."processedAt" IS NULL
+      )
+      OR EXISTS (
+        SELECT 1 FROM "PaymentCapture" AS p
+        WHERE p."attemptId" = a.id AND p."refundState" <> 'PROCESSED'
+          AND (p.issue IS NOT NULL OR p."refundState" IN ('PENDING', 'PARTIAL', 'UNAVAILABLE'))
+      )
     ON CONFLICT ("id") DO UPDATE SET
       "completedAt" = EXCLUDED."completedAt",
       "oldestUnresolvedAt" = EXCLUDED."oldestUnresolvedAt"
