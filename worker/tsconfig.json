@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "incremental": false,
+    "paths": {
+      "@/db/generated/*": ["../build/prisma/cloudflare/*"],
+      "@/*": ["../src/*"]
+    }
+  },
+  "include": ["../.cloudflare/types/index.d.ts", "*.ts"],
+  "exclude": ["../node_modules"]
+}

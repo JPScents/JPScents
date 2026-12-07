@@ -1,15 +1,18 @@
 import "server-only";
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/db/generated/client";
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+const prismaRequest = new AsyncLocalStorage<{ client?: PrismaClient }>();
 
-function getPrisma() {
-  if (globalForPrisma.prisma) {
-    return globalForPrisma.prisma;
-  }
+export function withPrismaRequest<T>(run: () => T): T {
+  return prismaRequest.run({}, run);
+}
 
+function createPrismaClient() {
   const databaseUrl =
     process.env.DATABASE_URL ??
     (process.env.NODE_ENV === "production"
@@ -19,7 +22,7 @@ function getPrisma() {
     throw new Error("DATABASE_URL is required for the server database client.");
   }
 
-  const client = new PrismaClient({
+  return new PrismaClient({
     adapter: new PrismaPg({
       connectionString: databaseUrl,
       // A serverless instance only needs one local connection. Supavisor handles
@@ -30,8 +33,16 @@ function getPrisma() {
       idleTimeoutMillis: 10_000,
     }),
   });
-  globalForPrisma.prisma = client;
-  return client;
+}
+
+function getPrisma() {
+  const request = prismaRequest.getStore();
+  if (request) {
+    // A Worker request owns its PostgreSQL socket, including during rendering.
+    return (request.client ??= createPrismaClient());
+  }
+
+  return (globalForPrisma.prisma ??= createPrismaClient());
 }
 
 // Route configuration is evaluated at build time without runtime secrets. Create the
