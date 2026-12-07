@@ -147,6 +147,12 @@ function transactionFacts(
   }
   const transaction: PaystackTransaction = { reference, mode, status: data.status, capture: null };
   if (data.status !== "success" && !isReversal(data.status)) {
+    if (
+      (data.status === "failed" || data.status === "abandoned") &&
+      (data.paid_at != null || data.paidAt != null)
+    ) {
+      return null;
+    }
     return transaction;
   }
 

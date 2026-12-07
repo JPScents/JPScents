@@ -19,6 +19,7 @@ export const paymentAttemptFacts = {
   publishedAt: true,
   retiredAt: true,
   closedAt: true,
+  verifiedUnpaidStatus: true,
   resumeBlocked: true,
   paymentUncertain: true,
   chargeSignals: unverifiedChargeSignals,

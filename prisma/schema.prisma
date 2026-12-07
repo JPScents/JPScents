@@ -236,6 +236,7 @@ model PaymentAttempt {
   verificationVersion    Int                   @default(0)
   verificationLeaseUntil DateTime?
   closedAt               DateTime?
+  verifiedUnpaidStatus   String?
   refundCheckPending     Boolean               @default(false)
   paymentUncertain       Boolean               @default(false)
   resumeBlocked          Boolean               @default(false)

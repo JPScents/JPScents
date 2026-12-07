@@ -185,21 +185,24 @@ export async function claimVerification(reference: string, force = false) {
     if (!claimed) {
       return null;
     }
-    return await tx.paymentAttempt.findUniqueOrThrow({
+    const attempt = await tx.paymentAttempt.findUniqueOrThrow({
       where: { id: claimed.id },
       select: verificationLeaseSelect,
     });
+    return { ...attempt, startedAt: now };
   });
 }
 
 export type VerificationLease = NonNullable<Awaited<ReturnType<typeof claimVerification>>>;
 
-// Compare the original closure marker to the verified capture, as the restart policy does.
+// Match the restart policy, including legacy markers without verified evidence.
 export const unprovenPublishedClosure = Prisma.sql`
   a."publishedAt" IS NOT NULL AND (
-    a."closedAt" IS NULL OR NOT c."captureClosesSession" OR NOT EXISTS (
-      SELECT 1 FROM "PaymentCapture" AS p
-      WHERE p."attemptId" = a.id AND p."verifiedAt" <= a."closedAt"
+    a."closedAt" IS NULL OR (
+      a."verifiedUnpaidStatus" IS NULL AND (NOT c."captureClosesSession" OR NOT EXISTS (
+        SELECT 1 FROM "PaymentCapture" AS p
+        WHERE p."attemptId" = a.id AND p."verifiedAt" <= a."closedAt"
+      ))
     )
   )
 `;

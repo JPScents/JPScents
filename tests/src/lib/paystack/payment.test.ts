@@ -121,6 +121,13 @@ describe("Paystack transport", () => {
     await expect(verifyPaystack("TEST", reference)).resolves.toBeNull();
   });
 
+  it("rejects an unpaid status with a conflicting payment timestamp", async () => {
+    response({ ...successful, status: "failed" });
+    response({ ...successful, status: "abandoned", paid_at: null, paidAt: successful.paid_at });
+    await expect(verifyPaystack("TEST", reference)).resolves.toBeNull();
+    await expect(verifyPaystack("TEST", reference)).resolves.toBeNull();
+  });
+
   it("requires a full processed refund on the same transaction, currency and mode", async () => {
     const refund = {
       id: 19,

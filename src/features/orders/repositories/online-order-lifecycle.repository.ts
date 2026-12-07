@@ -18,7 +18,9 @@ const cancellationFacts = {
   attempts: {
     select: {
       publishedAt: true,
+      verifiedUnpaidStatus: true,
       paymentUncertain: true,
+      refundCheckPending: true,
       chargeSignals: unverifiedChargeSignals,
       captures: { select: { refundState: true } },
     },
@@ -78,8 +80,9 @@ export async function releaseOnlineHold(orderId: string) {
       now >= checkout.paymentCutoff &&
       checkout.attempts.every(
         (attempt) =>
-          !attempt.publishedAt &&
+          (!attempt.publishedAt || Boolean(attempt.verifiedUnpaidStatus)) &&
           !attempt.paymentUncertain &&
+          !attempt.refundCheckPending &&
           !attempt.chargeSignals.length &&
           attempt.captures.length === 0,
       );
@@ -96,7 +99,18 @@ export async function listExpiredOnlineHolds(now: Date, take: number) {
       order: { status: "AWAITING_PAYMENT" },
       OR: [
         { holdUntil: { lte: now } },
-        { paymentCutoff: { lte: now }, attempts: { none: { publishedAt: { not: null } } } },
+        {
+          paymentCutoff: { lte: now },
+          attempts: {
+            every: {
+              OR: [{ publishedAt: null }, { verifiedUnpaidStatus: { not: null } }],
+              paymentUncertain: false,
+              refundCheckPending: false,
+              captures: { none: {} },
+              chargeSignals: { none: { processedAt: null } },
+            },
+          },
+        },
       ],
     },
     select: { orderId: true },

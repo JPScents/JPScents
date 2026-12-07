@@ -153,6 +153,7 @@ export async function recordPaymentVerification(
   lease: VerificationLease,
   observed: PaystackTransaction | null,
   includeRefunds: boolean,
+  terminalUnpaidStatus: "failed" | "abandoned" | null = null,
 ) {
   return await prisma.$transaction(async (tx) => {
     await lockOnlineOrder(tx, lease.orderId);
@@ -194,9 +195,10 @@ export async function recordPaymentVerification(
       reversedUnresolved ||
       Boolean(facts?.capture && !captureMatches) ||
       (attempt.paymentUncertain && !facts?.capture);
-    const passedCutoff = now >= attempt.checkout.paymentCutoff;
+    const staleSignal = attempt.verificationVersion !== lease.verificationVersion;
     const capturedClosed =
-      passedCutoff &&
+      !staleSignal &&
+      now >= attempt.checkout.paymentCutoff &&
       captureMatches &&
       attempt.checkout.captureClosesSession &&
       (facts?.status === "success" ||
@@ -205,11 +207,22 @@ export async function recordPaymentVerification(
             capture.refundState === "PROCESSED" &&
             capture.providerTransactionId === facts?.capture?.transactionId,
         ));
-    const staleSignal = attempt.verificationVersion !== lease.verificationVersion;
+    // A lookup started before the cutoff can return after the cutoff.
+    const unpaidClosed =
+      !staleSignal &&
+      !!attempt.publishedAt &&
+      lease.startedAt >= attempt.checkout.paymentCutoff &&
+      terminalUnpaidStatus !== null &&
+      facts?.status === terminalUnpaidStatus &&
+      !facts.capture &&
+      !captures.length &&
+      !queuedCharges &&
+      !attempt.refundCheckPending &&
+      !unresolvedFacts;
     const closedAt =
       (hasClosedPaymentSession(attempt, attempt.checkout.captureClosesSession)
         ? attempt.closedAt
-        : null) ?? (!staleSignal && capturedClosed ? now : null);
+        : null) ?? (capturedClosed || unpaidClosed ? now : null);
     const refundTargets = captures.filter(
       (capture) =>
         capture.refundState !== "PROCESSED" &&
@@ -232,6 +245,7 @@ export async function recordPaymentVerification(
       where: { id: attempt.id },
       data: {
         closedAt,
+        ...(unpaidClosed ? { verifiedUnpaidStatus: terminalUnpaidStatus } : {}),
         ...(staleSignal
           ? {}
           : {

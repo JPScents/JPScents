@@ -20,7 +20,7 @@ vi.mock("@/db/prisma", () => ({
   },
 }));
 
-import { toAdminOrder } from "@/features/orders/mappers/order.mapper";
+import { toAdminOrder, toPublicOrder } from "@/features/orders/mappers/order.mapper";
 import {
   findEffectiveDeliveryFee,
   listDeliveryRates,
@@ -39,6 +39,7 @@ import {
   cancelOrderAndRestoreStock,
   createOrderWithStockDeduction,
   findAdminOrder,
+  findOrderConfirmation,
   updateOrderStatus,
 } from "@/features/orders/repositories/order.repository";
 import {
@@ -53,7 +54,10 @@ import {
   recordRefundVerification,
 } from "@/features/orders/repositories/payment-verification.repository";
 import { getCheckoutQuote } from "@/features/orders/services/checkout-quote.service";
-import { sweepDuePayments } from "@/features/orders/services/online-payment.service";
+import {
+  recheckPayment,
+  sweepDuePayments,
+} from "@/features/orders/services/online-payment.service";
 import { canRestartOnlineOrder } from "@/features/orders/utils/payment-policy";
 
 const migration = "20261202000000_guest_payments";
@@ -103,6 +107,7 @@ beforeAll(async () => {
   });
   manualId = legacy.id;
   cluster.applyMigration(migration);
+  cluster.applyMigration("20261207000000_verified_unpaid_closure");
 
   // The repositories use Prisma over independent physical connections, separate from the observer.
   url.searchParams.set("application_name", "jpscents_guest_application");
@@ -566,6 +571,36 @@ describe("PostgreSQL approved acceptance", () => {
     expect(await updateOrderStatus(f.reference, "DELIVERED")).toHaveProperty("error");
   });
 
+  it("keeps the receipt checking until a queued charge confirms the order", async () => {
+    const f = await enroll();
+    const attempt = await expose(f);
+    const charge = capture(attempt.reference, new Date());
+    await requestPaymentVerification(
+      attempt.reference,
+      "TEST",
+      false,
+      charge.capture!.transactionId,
+    );
+    const { confirmationToken } = (await findPrivateCheckout(f.browserHash, f.reference))!;
+    const pending = (await findOrderConfirmation(confirmationToken))!;
+    expect(toPublicOrder(pending, new Map()).online).toMatchObject({
+      phase: "checking",
+      canResume: false,
+      canRestart: false,
+    });
+    expect(await updateOrderStatus(f.reference, "DELIVERED")).toHaveProperty("error");
+
+    await verify(attempt.reference, charge);
+    const paid = (await findOrderConfirmation(confirmationToken))!;
+    expect(toPublicOrder(paid, new Map()).online?.phase).toBe("paid");
+    expect(await stock(f.variantId)).toBe(1);
+    expect(
+      await observer.orderStatusEvent.count({
+        where: { orderId: f.orderId, toStatus: "PAID" },
+      }),
+    ).toBe(1);
+  });
+
   it("checks new charge notices even while older signed items remain unavailable", async () => {
     const f = await enroll();
     const attempt = await expose(f);
@@ -712,6 +747,99 @@ describe("PostgreSQL approved acceptance", () => {
     expect(await observer.order.findUniqueOrThrow({ where: { id: f.orderId } })).toMatchObject({
       status: "CANCELLED",
     });
+  });
+
+  it("restarts only after a published session has verified unpaid closure past the cutoff", async () => {
+    const f = await enroll();
+    const attempt = await expose(f);
+    vi.stubEnv("PAYSTACK_TEST_SECRET_KEY", "sk_test_fixture");
+    vi.stubEnv("PAYSTACK_TEST_VERIFIED_UNPAID_CLOSURE_STATUS", "failed");
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      expect(url).toBe(`https://api.paystack.co/transaction/verify/${attempt.reference}`);
+      return Response.json({
+        status: true,
+        data: { reference: attempt.reference, domain: "test", status: "failed", paid_at: null },
+      });
+    });
+    const check = async () => {
+      await observer.paymentAttempt.update({
+        where: { id: attempt.id },
+        data: { verificationLeaseUntil: null },
+      });
+      return await recheckPayment(attempt.reference, true);
+    };
+    try {
+      expect(await check()).toEqual({ released: false });
+      expect(await claimPaymentInitialization(f.orderId, f.browserHash, "TEST")).toEqual({
+        url: hostedUrl,
+      });
+
+      await paymentWindow(f);
+      expect(await check()).toEqual({ released: true });
+      expect(await releaseOnlineHold(f.orderId)).toBe(false);
+      expect(await stock(f.variantId)).toBe(2);
+      const previous = (await findPrivateCheckout(f.browserHash, f.reference))!;
+      expect(previous.status).toBe("CANCELLED");
+      expect(canRestartOnlineOrder(previous)).toBe(true);
+      expect(
+        await observer.orderStatusEvent.count({
+          where: { orderId: f.orderId, toStatus: "CANCELLED" },
+        }),
+      ).toBe(1);
+
+      const next = await createOrderWithStockDeduction(f.lines, f.input, {
+        ...(await quoteFor(f)),
+        after: f.reference,
+      });
+      expect(next).toMatchObject({
+        duplicate: false,
+        order: { status: "AWAITING_PAYMENT" },
+      });
+      expect("order" in next && next.order?.id).not.toBe(f.orderId);
+      expect(await observer.order.findUniqueOrThrow({ where: { id: f.orderId } })).toMatchObject({
+        status: "CANCELLED",
+      });
+    } finally {
+      fetch.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the hold when unpaid evidence comes from a lookup started too early or superseded by a charge notice", async () => {
+    const f = await enroll();
+    const attempt = await expose(f);
+    const beforeCutoff = (await claimVerification(attempt.reference, true))!;
+    const cutoff = new Date(beforeCutoff.startedAt.getTime() + 60_000);
+    await observer.onlineCheckout.update({
+      where: { orderId: f.orderId },
+      data: { paymentCutoff: cutoff },
+    });
+    const unpaid: PaystackTransaction = {
+      reference: attempt.reference,
+      mode: "TEST",
+      status: "failed",
+      capture: null,
+    };
+    try {
+      vi.setSystemTime(new Date(cutoff.getTime() + 1000));
+      await recordPaymentVerification(beforeCutoff, unpaid, false, "failed");
+      expect(await releaseOnlineHold(f.orderId)).toBe(false);
+
+      const afterCutoff = (await claimVerification(attempt.reference, true))!;
+      await requestPaymentVerification(attempt.reference, "TEST", false, "190012");
+      await recordPaymentVerification(afterCutoff, unpaid, false, "failed");
+      expect(await releaseOnlineHold(f.orderId)).toBe(false);
+      expect(
+        await observer.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } }),
+      ).toMatchObject({
+        closedAt: null,
+        verifiedUnpaidStatus: null,
+        nextCheckAt: expect.any(Date),
+      });
+      expect(await stock(f.variantId)).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("records late and overdue captures without reopening or restoring more than once", async () => {

@@ -40,6 +40,12 @@ export function checkoutModeSetting() {
   return process.env.JP_CHECKOUT_MODE;
 }
 
+export function readVerifiedUnpaidClosureStatus(mode: PaymentMode) {
+  // The old setting was used before Paystack declines were shown to be retryable.
+  const status = process.env[`PAYSTACK_${mode}_VERIFIED_UNPAID_CLOSURE_STATUS`];
+  return status === "failed" || status === "abandoned" ? status : null;
+}
+
 export function readPaymentTerms(): PaymentTerms | null {
   const setting = checkoutModeSetting();
   if (setting !== "test" && setting !== "live") {

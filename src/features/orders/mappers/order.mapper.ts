@@ -16,6 +16,7 @@ import {
   canRestartOnlineOrder,
   hasClosedPaymentSession,
   hasOpenPaymentIssue,
+  hasPaymentException,
 } from "../utils/payment-policy";
 
 type OrderImageUrls = ReadonlyMap<string, string | undefined>;
@@ -52,9 +53,9 @@ function toOnlineStatus(order: PublicOrderRecord, now: Date): OnlineOrderStatus 
   let phase: OnlineOrderStatus["phase"] = "checking";
   if (order.status === "CANCELLED") {
     phase = checkout.fulfilmentHeldAt ? "cancelled" : "expired";
-  } else if (issueOpen || needsStaff) {
+  } else if (needsStaff || hasPaymentException(checkout.attempts)) {
     phase = "review";
-  } else if (order.status === "PAID" || order.status === "DELIVERED") {
+  } else if (!issueOpen && (order.status === "PAID" || order.status === "DELIVERED")) {
     phase = "paid";
   }
   return {

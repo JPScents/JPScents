@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { paystackKey, paystackSigning } from "@/config/payments";
+import { paystackKey, paystackSigning, readVerifiedUnpaidClosureStatus } from "@/config/payments";
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -22,4 +22,16 @@ it("requires a mode-matched full secret key for legacy signatures", () => {
   expect(paystackSigning("TEST")).toBeNull();
   vi.stubEnv("PAYSTACK_TEST_SECRET_KEY", "sk_test_fixture");
   expect(paystackSigning("TEST")).toEqual({ scheme: "legacy", keys: ["sk_test_fixture"] });
+});
+
+it("requires an explicit verified unpaid status for the merchant mode", () => {
+  vi.stubEnv("PAYSTACK_TEST_UNPAID_CLOSURE_STATUS", "failed");
+  vi.stubEnv("PAYSTACK_TEST_VERIFIED_UNPAID_CLOSURE_STATUS", undefined);
+  vi.stubEnv("PAYSTACK_LIVE_VERIFIED_UNPAID_CLOSURE_STATUS", "ongoing");
+  expect(readVerifiedUnpaidClosureStatus("TEST")).toBeNull();
+  expect(readVerifiedUnpaidClosureStatus("LIVE")).toBeNull();
+
+  vi.stubEnv("PAYSTACK_TEST_VERIFIED_UNPAID_CLOSURE_STATUS", "abandoned");
+  expect(readVerifiedUnpaidClosureStatus("TEST")).toBe("abandoned");
+  expect(readVerifiedUnpaidClosureStatus("LIVE")).toBeNull();
 });

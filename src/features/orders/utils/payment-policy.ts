@@ -4,6 +4,7 @@ type CapturedPayment = { issue: PaymentIssue | null; refundState: RefundState; v
 type AttemptFacts = {
   publishedAt: Date | null;
   closedAt: Date | null;
+  verifiedUnpaidStatus: string | null;
   paymentUncertain: boolean;
   captures: CapturedPayment[];
   chargeSignals: Array<{ providerTransactionId: string }>;
@@ -20,7 +21,12 @@ export type OnlineOrderFacts = {
 };
 
 export function hasClosedPaymentSession(
-  { publishedAt, closedAt, captures }: Pick<AttemptFacts, "publishedAt" | "closedAt" | "captures">,
+  {
+    publishedAt,
+    closedAt,
+    verifiedUnpaidStatus,
+    captures,
+  }: Pick<AttemptFacts, "publishedAt" | "closedAt" | "verifiedUnpaidStatus" | "captures">,
   captureClosesSession: boolean,
 ) {
   // Older records could mark a published decline closed even though Paystack still allowed retries.
@@ -29,6 +35,7 @@ export function hasClosedPaymentSession(
   }
   return (
     !publishedAt ||
+    Boolean(verifiedUnpaidStatus) ||
     (captureClosesSession && captures.some((capture) => capture.verifiedAt <= closedAt))
   );
 }
@@ -64,16 +71,21 @@ export function canResumeOnlineOrder(order: ResumableOrder, now: Date) {
   );
 }
 
-export function hasOpenPaymentIssue(attempts: AttemptFacts[]) {
+export function hasPaymentException(attempts: AttemptFacts[]) {
   return attempts.some(
     (attempt) =>
       attempt.paymentUncertain ||
-      attempt.chargeSignals.length > 0 ||
       attempt.captures.some((capture) =>
         capture.issue !== null
           ? capture.refundState !== "PROCESSED"
           : capture.refundState !== "NONE" && capture.refundState !== "UNCHECKED",
       ),
+  );
+}
+
+export function hasOpenPaymentIssue(attempts: AttemptFacts[]) {
+  return (
+    hasPaymentException(attempts) || attempts.some((attempt) => attempt.chargeSignals.length > 0)
   );
 }
 

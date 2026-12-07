@@ -6,6 +6,8 @@ import type { CheckoutEntry } from "@/features/orders";
 const mocks = vi.hoisted(() => ({
   submitOrder: vi.fn(),
   cancelOrderAdmin: vi.fn(),
+  refreshPrivatePayment: vi.fn(),
+  refreshRoute: vi.fn(),
   clearCart: vi.fn(),
   cart: {
     items: [{ perfumeVariantId: "11111111-1111-4111-8111-111111111111", quantity: 1 }],
@@ -40,6 +42,7 @@ vi.mock("@/features/orders/actions/submit-order.action", () => ({
 }));
 vi.mock("@/features/orders/actions/private-payment.action", () => ({
   getPurchaseStatus: vi.fn(async () => undefined),
+  refreshPrivatePayment: mocks.refreshPrivatePayment,
 }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
@@ -52,7 +55,7 @@ vi.mock("next/image", () => ({
   default: () => null,
 }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: mocks.refreshRoute }),
 }));
 
 import { AdminOrderDetail, Checkout, Confirmation } from "@/features/orders/client";
@@ -102,6 +105,44 @@ async function renderManualCheckout() {
 describe("order presentations", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(cleanup);
+
+  it("refreshes a visible receipt until its payment is confirmed", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    mocks.refreshPrivatePayment.mockResolvedValue({ ok: true });
+    const order = {
+      ...placedOrder,
+      online: {
+        phase: "checking" as const,
+        canResume: false,
+        canRestart: false,
+        needsStaff: false,
+        deliveryFeeMinor: 20_000,
+        totalMinor: 145_000,
+      },
+    };
+    try {
+      const view = render(<Confirmation order={order} />);
+      expect(screen.getByRole("heading", { name: "Checking payment" })).toBeVisible();
+
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      expect(mocks.refreshPrivatePayment).toHaveBeenCalledWith(order.reference);
+      expect(mocks.refreshRoute).toHaveBeenCalledOnce();
+
+      view.rerender(
+        <Confirmation
+          order={{ ...order, status: "PAID", online: { ...order.online, phase: "paid" } }}
+        />,
+      );
+      expect(screen.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      expect(mocks.refreshPrivatePayment).toHaveBeenCalledOnce();
+    } finally {
+      cleanup();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps checkout submission single-flight and exposes server field errors", async () => {
     let finish: (value: { errors: Record<string, string> }) => void = () => undefined;
