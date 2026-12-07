@@ -132,7 +132,7 @@ Production Supabase must have:
 
 ## Cloudflare Workers deployment
 
-The [Dev Worker](https://jpscents-dev-preview.jpscents23.workers.dev) uses Dev Supabase. In Workers Builds, connect `jpscents-dev-preview` to this repository and select the Dev build branch. Use `/` as the root, set `NODE_VERSION` to `24.22.3` and `SKIP_DEPENDENCY_INSTALL` to `1`, and use a deploy credential scoped to the Dev Worker. Pushes to that branch build and deploy to the stable Dev hostname.
+The [Dev Worker](https://jpscents-dev-preview.jpscents23.workers.dev) uses Dev Supabase. A push to `codex/cloudflare-build` runs the [Cloudflare Dev workflow](.github/workflows/cloudflare-dev.yml), which builds and deploys the Worker and tags it with the commit SHA. The `cloudflare-dev` GitHub environment allows only that branch. Store `CLOUDFLARE_DEV_API_TOKEN` in that environment and grant it the Individual Workers Editor role for `jpscents-dev-preview`. [Decision record](docs/architecture/adr/0014-cloudflare-dev-deployment.md)
 
 | Step       | Command                                                              |
 | ---------- | -------------------------------------------------------------------- |
