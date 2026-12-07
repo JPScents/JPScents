@@ -11,6 +11,7 @@ let cluster: ReturnType<typeof startDisposablePostgres> | undefined;
 let db: PrismaClient;
 let applicationClient: PrismaClient | undefined;
 let orders: typeof import("@/features/orders/repositories/order.repository");
+let deliveryRates: typeof import("@/features/orders/repositories/delivery-rate.repository");
 let orderMapper: typeof import("@/features/orders/mappers/order.mapper");
 let variants: typeof import("@/features/catalogue/repositories/variant.repository");
 let catalogue: typeof import("@/features/catalogue/server");
@@ -33,11 +34,12 @@ beforeAll(async () => {
              current_setting('unix_socket_directories') AS directory
     `,
   ).toEqual([{ onSocket: true, directory: cluster.directory }]);
-  [orders, orderMapper, variants, catalogue] = await Promise.all([
+  [orders, orderMapper, variants, catalogue, deliveryRates] = await Promise.all([
     import("@/features/orders/repositories/order.repository"),
     import("@/features/orders/mappers/order.mapper"),
     import("@/features/catalogue/repositories/variant.repository"),
     import("@/features/catalogue/server"),
+    import("@/features/orders/repositories/delivery-rate.repository"),
   ]);
 });
 
@@ -229,6 +231,12 @@ describe("PostgreSQL current", () => {
         return tx.$queryRaw`SELECT id FROM "Order"`;
       }),
     ).rejects.toThrow(/permission denied/);
+    await expect(
+      db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL ROLE authenticated`;
+        return tx.$queryRaw`SELECT id FROM "DeliveryRateGroup"`;
+      }),
+    ).rejects.toThrow(/permission denied/);
     await expect(upload({ user_metadata: { role: "admin" } })).rejects.toThrow(
       /row-level security/,
     );
@@ -246,6 +254,43 @@ describe("PostgreSQL current", () => {
 });
 
 describe("PostgreSQL approved acceptance", () => {
+  it("preserves saved delivery assignments when a stale edit or assigned group deletion is rejected", async () => {
+    const initial = await deliveryRates.listDeliveryRates();
+    const groupChange = {
+      kind: "group",
+      id: null,
+      name: "Standard delivery",
+      feeMinor: 300_000,
+    } as const;
+    const saved = await deliveryRates.saveDeliveryRate(groupChange, initial.version);
+    expect(saved).toMatchObject({ rates: { version: initial.version + 1 } });
+
+    const grouped = await deliveryRates.listDeliveryRates();
+    const group = await db.deliveryRateGroup.findUniqueOrThrow({
+      where: { name: groupChange.name },
+    });
+    const destination = { state: "FCT", groupId: group.id, overrideMinor: null };
+    await expect(
+      deliveryRates.saveDeliveryRate({ kind: "state", ...destination }, grouped.version),
+    ).resolves.toMatchObject({ rates: { states: [destination] } });
+
+    const assigned = await deliveryRates.listDeliveryRates();
+    await expect(
+      deliveryRates.saveDeliveryRate(
+        { ...groupChange, id: group.id, feeMinor: 99 },
+        grouped.version,
+      ),
+    ).resolves.toMatchObject({ error: expect.stringContaining("changed elsewhere") });
+    await expect(
+      deliveryRates.saveDeliveryRate({ kind: "delete", id: group.id }, assigned.version),
+    ).resolves.toMatchObject({ error: expect.stringContaining("assigned destinations") });
+
+    expect(await deliveryRates.listDeliveryRates()).toEqual(assigned);
+    expect(
+      await db.deliveryStateRate.findUnique({ where: { state: "FCT" }, include: { group: true } }),
+    ).toMatchObject({ overrideMinor: null, group: { name: groupChange.name, feeMinor: 300_000 } });
+  });
+
   it("D2 commits an eligible final-unit checkout and clears bestseller placement", async () => {
     const { perfume, variant, input, lines, submissionKey } = await checkoutFixture(1);
     await db.perfume.update({ where: { id: perfume.id }, data: { isBestseller: true } });

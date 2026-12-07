@@ -8,3 +8,4 @@ export {
   getOrdersAdminOverview,
   listOrders,
 } from "./services/order.service";
+export { getDeliveryRatesAdmin } from "./actions/manage-delivery-rates.admin.action";

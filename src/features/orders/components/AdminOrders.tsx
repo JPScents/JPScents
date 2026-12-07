@@ -26,6 +26,12 @@ export function AdminOrders({
           <p className="text-xs font-semibold uppercase tracking-[.14em] text-jp-olive">Orders</p>
           <h1 className="mt-2 font-display text-5xl">Orders</h1>
         </div>
+        <Link
+          href="/admin/orders/delivery-rates"
+          className="border px-4 py-3 text-sm font-semibold"
+        >
+          Delivery rates
+        </Link>
       </div>
       <form className="mt-7 flex flex-wrap gap-3" action="/admin/orders">
         <input
