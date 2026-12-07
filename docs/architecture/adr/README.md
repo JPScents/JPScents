@@ -8,6 +8,7 @@ This index records the repository owner's approved decisions and links them to t
 | [ADR-0002 · Order transactions and inventory consistency](0002-order-transactions-and-inventory-consistency.md) | Accepted | Repository-owned transactions, stock and cancellation invariants, and D2/D4 | Atomic order and cancellation operations exist. Catalogue stock participation, final-unit bestseller handling, and stale Admin edit protection remain open. |
 | [ADR-0003 · Historical order facts](0003-historical-order-facts.md)                                             | Accepted | D3                                                                          | Price and quantity are stored with the order. Fulfilment and product labels still need snapshots and an explicit legacy fallback.                           |
 | [ADR-0004 · Merge and release verification](0004-merge-and-release-verification.md)                             | Accepted | D5                                                                          | Local checks exist. Required merge enforcement and release evidence remain open.                                                                            |
+| [ADR-0014 · Cloudflare Dev deployment from GitHub Actions](0014-cloudflare-dev-deployment.md)                   | Accepted | GitHub Actions builds and deploys with a Dev-only Cloudflare credential     | Automatic deployment and hosted smoke verification are tracked in PR #5.                                                                                    |
 
 ## Naming and lifecycle
 

@@ -11,7 +11,7 @@ The protected Admin manages customers, perfumes, variants, images, merchandising
 - Motion for interface transitions
 - Prisma for schema declarations, migrations and database access
 - Supabase for PostgreSQL, passwordless Admin authentication and private product-image storage
-- Vercel for production hosting
+- Cloudflare Workers for storefront and Admin hosting
 
 ## Application routes
 
@@ -130,7 +130,20 @@ Production Supabase must have:
 - The private `perfume-images` Storage bucket and policies installed by the Prisma migration history
 - Trusted Admin users provisioned with server-controlled `app_metadata.role=admin`
 
-## Vercel deployment
+## Cloudflare Workers deployment
+
+The [Dev Worker](https://jpscents-dev-preview.jpscents23.workers.dev) uses Dev Supabase. A push to `codex/cloudflare-build` runs the [Cloudflare Dev workflow](.github/workflows/cloudflare-dev.yml), which builds and deploys the Worker and tags it with the commit SHA. The `cloudflare-dev` GitHub environment allows only that branch. Store `CLOUDFLARE_DEV_API_TOKEN` in that environment and grant it the Individual Workers Editor role for `jpscents-dev-preview`. [Decision record](docs/architecture/adr/0014-cloudflare-dev-deployment.md)
+
+| Step       | Command                                                              |
+| ---------- | -------------------------------------------------------------------- |
+| Build      | `npm ci && npm run build:cloudflare -- --mode development`           |
+| Deploy Dev | `npm exec -- cf deploy --prebuilt --mode development --no-provision` |
+
+Keep the database connection, Supabase publishable key, Admin addresses, and WhatsApp number in each Worker's Variables and Secrets. The environment-specific Worker targets supply the site and Supabase URLs. Leave `DIRECT_URL` and `SUPABASE_SECRET_KEY` in the operator environment.
+
+For the live Worker, build the reviewed revision with `npm ci && npm run build:cloudflare -- --mode production`. Upload an inactive version with `npm exec -- cf workers versions create --prebuilt --mode production`. Apply any required migrations and complete the release checks before promoting the version. Verify the live checkout and Admin after promotion.
+
+## Vercel rollback deployment
 
 1. Apply production Prisma migrations before deploying code that depends on them.
 2. Import the repository into the client-owned Vercel project.

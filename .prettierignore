@@ -11,7 +11,11 @@ next-env.d.ts
 *.tsbuildinfo
 package-lock.json
 .vercel
+.cloudflare
+.vinext
+dist
 .env*
 **/.env*
+**/.dev.vars*
 *.pem
 *.key

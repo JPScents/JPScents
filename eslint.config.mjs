@@ -30,7 +30,11 @@ const eslintConfig = defineConfig([
     "src/db/generated/**",
     "supabase/.temp/**",
     ".vercel/**",
+    ".cloudflare/**",
+    ".vinext/**",
+    "dist/**",
     "**/.env*",
+    "**/.dev.vars*",
   ]),
 ]);
 
