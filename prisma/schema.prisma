@@ -3,6 +3,12 @@ generator client {
   output   = "../src/db/generated"
 }
 
+generator cloudflareClient {
+  provider = "prisma-client"
+  runtime  = "cloudflare"
+  output   = "../build/prisma/cloudflare"
+}
+
 datasource db {
   provider = "postgresql"
 }
