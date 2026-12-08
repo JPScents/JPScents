@@ -178,7 +178,11 @@ The [Dev Worker](https://jpscents-dev-preview.jpscents23.workers.dev) uses Dev S
 
 Keep the database connection, Supabase publishable key, Admin addresses, and WhatsApp number in each Worker's Variables and Secrets. The environment-specific Worker targets supply the site and Supabase URLs. Leave `DIRECT_URL` and `SUPABASE_SECRET_KEY` in the operator environment.
 
-For the live Worker, build the reviewed revision with `npm ci && npm run build:cloudflare -- --mode production`. Upload an inactive version with `npm exec -- cf workers versions create --prebuilt --mode production`. Apply any required migrations and complete the release checks before promoting the version. Verify the live checkout and Admin after promotion.
+For the live Worker, record its active version and trigger settings for rollback. Build the reviewed revision with `npm ci && npm run build:cloudflare -- --mode production`. Upload an inactive version with `npm exec -- cf workers versions create --prebuilt --mode production`. Keep `JP_CHECKOUT_MODE=manual` for the initial release. Apply any required migrations and complete the release checks before promoting the version.
+
+After promotion, apply the triggers from that build with `npm exec -- cf workers triggers deploy --prebuilt --mode production`. Verify both storefront routes, Admin sign-in, and one completed Production sweep. [Deploy triggers](https://developers.cloudflare.com/cf/projects/#deploy-triggers)
+
+If rolling back to a version without the scheduled handler, pause new online payments and reconcile issued attempts first. Restore the recorded trigger settings before promoting the rollback version.
 
 ## Vercel rollback deployment
 
