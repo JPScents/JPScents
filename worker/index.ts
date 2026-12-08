@@ -71,11 +71,12 @@ const worker = {
   },
 
   async scheduled(_controller, env, context) {
-    if (env.VERCEL_ENV !== "preview" || !env.CRON_SECRET) {
+    const target = matchTarget(env.VERCEL_ENV);
+    if (!target || !env.CRON_SECRET) {
       throw new Error("Payment reconciliation is unavailable for this Worker.");
     }
 
-    const request = new Request(new URL("/api/cron/payments", workerTargets.preview.origin), {
+    const request = new Request(new URL("/api/cron/payments", target.origin), {
       headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
     });
     const response = await worker.fetch(request, env, context);

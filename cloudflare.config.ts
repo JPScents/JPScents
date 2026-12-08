@@ -17,13 +17,15 @@ export default defineConfig(({ mode }) => {
       compatibilityDate: "2026-12-06",
       workersDev: environment === "preview",
       previewUrls: environment === "preview",
-      triggers:
-        environment === "production"
+      triggers: [
+        triggers.scheduled({ schedule: "5,20,35,50 * * * *" }),
+        ...(environment === "production"
           ? [
               triggers.fetch({ pattern: "jpscents.shop/*", zone: "jpscents.shop" }),
               triggers.fetch({ pattern: "www.jpscents.shop/*", zone: "jpscents.shop" }),
             ]
-          : [triggers.scheduled({ schedule: "5,20,35,50 * * * *" })],
+          : []),
+      ],
       assets: {
         htmlHandling: "none",
         notFoundHandling: "none",
@@ -42,9 +44,8 @@ export default defineConfig(({ mode }) => {
         VERCEL_ENV: bindings.text(environment),
         DATABASE_URL: bindings.secret(),
         SUPABASE_PUBLISHABLE_KEY: bindings.secret(),
-        ...(environment === "production"
-          ? { JP_SCENTS_ADMIN_EMAIL: bindings.secret() }
-          : { CRON_SECRET: bindings.secret() }),
+        CRON_SECRET: bindings.secret(),
+        ...(environment === "production" ? { JP_SCENTS_ADMIN_EMAIL: bindings.secret() } : {}),
         JP_SCENTS_SECONDARY_ADMIN_EMAIL: bindings.secret(),
         JP_SCENTS_WHATSAPP_NUMBER: bindings.secret(),
       },

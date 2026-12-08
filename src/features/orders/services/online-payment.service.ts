@@ -105,7 +105,8 @@ export async function sweepDuePayments() {
       failures++;
     }
   }
-  const attempts = await listDuePaymentReferences(now, 12);
+  // Six attempts at up to three charge and four refund lookups each fit Workers Free's 50 subrequests.
+  const attempts = await listDuePaymentReferences(now, 6);
   // The runtime pool has one connection. Parallel checks can time out waiting
   // for each other's transactions when database round trips are slow.
   for (const { reference } of attempts) {
