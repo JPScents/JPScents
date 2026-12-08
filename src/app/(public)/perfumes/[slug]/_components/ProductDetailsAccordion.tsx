@@ -45,20 +45,19 @@ export function ProductDetailsAccordion({ perfume }: { perfume: PublicPerfumeDet
       </AccordionItem>
       <AccordionItem value="delivery">
         <AccordionTrigger className="min-h-[74px]">
-          <Trigger title="Delivery" summary="See your fee at checkout" />
+          <Trigger title="Delivery" summary="Timing and fees for your order" />
         </AccordionTrigger>
         <AccordionContent className="pb-5 text-[13px] leading-5 text-jp-text-secondary">
-          Choose your state at checkout to see your delivery fee. We’ll follow up about timing after
-          payment.
+          Enter your delivery details at checkout. JPScents will follow up about delivery timing.
         </AccordionContent>
       </AccordionItem>
       <AccordionItem value="payment">
         <AccordionTrigger className="min-h-[74px]">
-          <Trigger title="Payment" summary="Pay securely with Paystack" />
+          <Trigger title="Payment" summary="Follow the instructions at checkout" />
         </AccordionTrigger>
         <AccordionContent className="pb-5 text-[13px] leading-5 text-jp-text-secondary">
-          Review the full total at checkout. Paystack shows the payment methods available for your
-          order. Contact JPScents on WhatsApp for help.
+          Checkout will show how to pay for your order. If you continue on WhatsApp, keep your order
+          reference handy.
         </AccordionContent>
       </AccordionItem>
     </Accordion>

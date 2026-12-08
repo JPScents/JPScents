@@ -14,12 +14,12 @@ const faqs = [
   {
     question: "How do I pay for my order?",
     answer:
-      "Review your full total at checkout and pay using an option Paystack offers. Your order status updates after we verify the payment. You can contact JPScents on WhatsApp for help.",
+      "Follow the payment instructions at checkout. If checkout sends you to WhatsApp, share your order reference to receive payment details.",
   },
   {
     question: "How is delivery arranged?",
     answer:
-      "Select your state at checkout to see the delivery fee. JPScents will follow up about delivery after payment is confirmed.",
+      "Enter your delivery details at checkout. JPScents will confirm delivery timing and share the fee if it wasn’t shown at checkout.",
   },
   {
     question: "How long does the fragrance last?",
@@ -41,7 +41,7 @@ export function Faqs() {
             </h2>
           </div>
           <p className="hidden w-[380px] text-sm leading-[23px] text-jp-text-secondary lg:block">
-            Check availability by size and review delivery charges before you pay.
+            Check availability by size before you add a perfume to your cart.
           </p>
         </div>
         <Accordion type="single" collapsible className="mt-6 border-t lg:mt-11">

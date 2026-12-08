@@ -59,7 +59,7 @@ export function Footer() {
         </div>
         <div className="flex items-center justify-between border-t border-white/25 pt-[26px] text-[11px] leading-4 text-white/65">
           <span>© JPScents</span>
-          <span>Review your delivery fee and pay at checkout. WhatsApp support is available.</span>
+          <span>WhatsApp support is available for payment and delivery.</span>
         </div>
       </div>
     </footer>
