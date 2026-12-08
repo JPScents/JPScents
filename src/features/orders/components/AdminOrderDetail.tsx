@@ -13,6 +13,7 @@ import { changeOrderStatus } from "../actions/change-order-status.admin.action";
 import { cancelOrderAdmin } from "../actions/cancel-order.admin.action";
 import { orderStatuses } from "../constants/order-statuses";
 import type { AdminOrder, PublicOrder } from "../types";
+import { AdminOnlinePayment } from "./AdminOnlinePayment";
 import { OrderSummary } from "./OrderSummary";
 
 function whatsappUrl(
@@ -138,65 +139,71 @@ export function AdminOrderDetail({ order }: { order: AdminOrder | null }) {
               <p className="mt-4 text-sm text-jp-text-secondary">{order.orderNote}</p>
             ) : null}
           </section>
-          <section className="border bg-jp-admin-surface p-5">
-            <h2 className="font-display text-3xl">Update status</h2>
-            <select
-              value={status}
-              onChange={(event) => setStatus(event.target.value as OrderStatus)}
-              disabled={pending || order.status === "CANCELLED"}
-              className="mt-4 h-11 w-full border bg-white px-3 text-sm"
-            >
-              {orderStatuses.map((value) => (
-                <option
-                  key={value}
-                  value={value}
-                  disabled={value === "CANCELLED" && order.status !== "CANCELLED"}
+          {order.payment ? (
+            <AdminOnlinePayment order={order} payment={order.payment} />
+          ) : (
+            <>
+              <section className="border bg-jp-admin-surface p-5">
+                <h2 className="font-display text-3xl">Update status</h2>
+                <select
+                  value={status}
+                  onChange={(event) => setStatus(event.target.value as OrderStatus)}
+                  disabled={pending || order.status === "CANCELLED"}
+                  className="mt-4 h-11 w-full border bg-white px-3 text-sm"
                 >
-                  {formatEnumLabel(value)}
-                </option>
-              ))}
-            </select>
-            <button
-              disabled={pending || status === order.status}
-              onClick={() =>
-                start(async () => {
-                  const result = await changeOrderStatus(order.reference, status);
-                  setMessage(
-                    "error" in result
-                      ? (result.error ?? "Unable to update this order.")
-                      : "unchanged" in result
-                        ? "Status is already current."
-                        : "Status updated.",
-                  );
-                })
-              }
-              className="mt-3 w-full bg-jp-admin-action py-3 text-sm font-semibold text-white disabled:opacity-45"
-            >
-              Save status
-            </button>
-            {message ? (
-              <p className="mt-3 text-sm" role="status">
-                {message}
-              </p>
-            ) : null}
-          </section>
-          <section className="border border-destructive bg-jp-admin-surface p-5">
-            <h2 className="font-display text-3xl">Cancel order</h2>
-            <p className="mt-3 text-sm text-jp-text-secondary">
-              Cancellation keeps the order history and restores its item quantities to stock.
-            </p>
-            <button
-              className="mt-4 w-full bg-destructive py-3 text-sm font-semibold text-white disabled:opacity-45"
-              disabled={pending || order.status === "CANCELLED"}
-              type="button"
-              onClick={() => {
-                setCancellationMessage("");
-                setCancellationDialogOpen(true);
-              }}
-            >
-              {order.status === "CANCELLED" ? "Order cancelled" : "Cancel order"}
-            </button>
-          </section>
+                  {orderStatuses.map((value) => (
+                    <option
+                      key={value}
+                      value={value}
+                      disabled={value === "CANCELLED" && order.status !== "CANCELLED"}
+                    >
+                      {formatEnumLabel(value)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  disabled={pending || status === order.status}
+                  onClick={() =>
+                    start(async () => {
+                      const result = await changeOrderStatus(order.reference, status);
+                      setMessage(
+                        "error" in result
+                          ? (result.error ?? "Unable to update this order.")
+                          : "unchanged" in result
+                            ? "Status is already current."
+                            : "Status updated.",
+                      );
+                    })
+                  }
+                  className="mt-3 w-full bg-jp-admin-action py-3 text-sm font-semibold text-white disabled:opacity-45"
+                >
+                  Save status
+                </button>
+                {message ? (
+                  <p className="mt-3 text-sm" role="status">
+                    {message}
+                  </p>
+                ) : null}
+              </section>
+              <section className="border border-destructive bg-jp-admin-surface p-5">
+                <h2 className="font-display text-3xl">Cancel order</h2>
+                <p className="mt-3 text-sm text-jp-text-secondary">
+                  Cancellation keeps the order history and restores its item quantities to stock.
+                </p>
+                <button
+                  className="mt-4 w-full bg-destructive py-3 text-sm font-semibold text-white disabled:opacity-45"
+                  disabled={pending || order.status === "CANCELLED"}
+                  type="button"
+                  onClick={() => {
+                    setCancellationMessage("");
+                    setCancellationDialogOpen(true);
+                  }}
+                >
+                  {order.status === "CANCELLED" ? "Order cancelled" : "Cancel order"}
+                </button>
+              </section>
+            </>
+          )}
         </aside>
       </div>
       <ModalShell

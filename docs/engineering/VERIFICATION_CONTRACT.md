@@ -12,7 +12,7 @@ npm run verify:acceptance
 npm run test:e2e
 ```
 
-`npm run verify` is the canonical quality command. It requires every stage below, including the passing PostgreSQL cases, on every invocation. The previous `npm run check` remains available for the existing static and unit checks. `npm run verify:acceptance` independently runs the approved D2–D4 scenarios and returns the actual acceptance status.
+`npm run verify` is the canonical quality command. It requires every stage below, including the passing PostgreSQL cases, on every invocation. The previous `npm run check` remains available for the existing static and unit checks. `npm run verify:acceptance` independently runs the approved D2–D4 scenarios and the enrolled checkout cases, and returns the actual acceptance status.
 
 The hosted `JPScents quality` check requires all three commands. Database acceptance tests use a top-level `PostgreSQL approved acceptance` suite in `tests/integration/**/*.integration.test.ts`. Chromium specs use `tests/e2e/`, with Playwright discovery and a separate Vitest exclusion. Run `npx --no-install playwright install --with-deps chromium` on Linux CI. To run E2E locally, use an isolated checkout with Node 24, installed Chromium and a running Docker daemon. The runner provisions disposable Supabase Auth, Storage and the inbox, applies migrations and tests a production build. It retains only sanitised outcome counts and the candidate SHA. [Workflow](../../.github/workflows/quality.yml)
 
@@ -41,6 +41,14 @@ Each stage reports its command, status, subprocess exit code where available, an
 | NOT RUN | An upstream prerequisite prevented this stage from starting. The overall result is non-zero.                               |
 
 The summary retains the actual subprocess code even when a report shows that a zero exit did not complete the stage. `n/a` means no subprocess code was available. FAIL takes precedence over BLOCKED when both occur. A PostgreSQL startup failure before any cases execute is BLOCKED. Failed migrations, missing case evidence, or assertions are FAIL. A sandbox that denies shared memory needs a PostgreSQL-capable execution environment.
+
+## Enrolled online checkout
+
+Milestone 8 v3 covers Guest Payments revision 10 and ADR-0013 v6. Verify Card and Pay with Bank, safe expiry, and confirmation from the approved 15-minute Dev schedule with the tab closed and the first webhook withheld. Require the late-window closed-tab bank transfer test when approving Bank Transfer. Keep D2–D4 in the acceptance suite and run the new quote, recovery, expiry, reconciliation and exception cases under the same approved PostgreSQL selector. Run isolated `npm run release:check` and the Chromium checkout, Admin and compatibility journeys. For migration rehearsal, start with prior-schema manual rows, apply the forward migration in the isolated environment, verify the previous application on expanded schema before enrolment, and confirm amounts, policies, stock and recovery. [Integration cases](INTEGRATION_VERIFICATION.md#enrolled-online-checkout) · [Approved decision](../architecture/adr/0013-self-serve-guest-checkout.md)
+
+Before a merge handoff, bind AC0–AC8 to the frozen candidate. Include the required GitHub result and validated quality artifact, the defensive pass and an independent PASS. On Dev, verify Card and Pay with Bank, signed delivery, observed timing and authoritative closure. Complete an on-time payment with the buyer’s tab closed. Prove the 15-minute schedule can confirm it before the stock hold ends when the first webhook is unavailable. Repeat the closed-tab check with a last-minute transfer before enabling Bank Transfer. Capture a scheduled invocation and its matching database outcome. Record Test/Live differences with provider confirmation and the separately authorized Live verification plan. Fixture evidence remains scoped to the controlled case. [Review protocol](REVIEW_PROTOCOL.md#review-the-affected-boundaries) · [Milestone evidence](MILESTONE_INTEGRATION.md#freeze-the-candidate-and-validate-evidence)
+
+Before new sessions open, verify migration and deployment recovery, approved coverage, mode isolation, authoritative checkout timing and closure, runtime smoke and schedule health. Under auto-promotion, the separately authorized production migration and recovery prerequisites precede the human merge. Recovery pauses new sessions and preserves verification, expiry and issue handling for issued orders. Missing hosted evidence keeps its criterion blocked.
 
 ## Release decision
 

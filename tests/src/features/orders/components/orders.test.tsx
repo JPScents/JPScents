@@ -1,9 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { CheckoutEntry } from "@/features/orders";
 
 const mocks = vi.hoisted(() => ({
   submitOrder: vi.fn(),
   cancelOrderAdmin: vi.fn(),
+  refreshPrivatePayment: vi.fn(),
+  refreshRoute: vi.fn(),
   clearCart: vi.fn(),
   cart: {
     items: [{ perfumeVariantId: "11111111-1111-4111-8111-111111111111", quantity: 1 }],
@@ -20,6 +24,9 @@ const mocks = vi.hoisted(() => ({
     ],
     subtotalMinor: 125000,
     hasInvalidLines: false,
+    resolutionState: "idle" as const,
+    refreshCart: vi.fn(),
+    restoreCart: vi.fn(),
   },
 }));
 
@@ -33,6 +40,10 @@ vi.mock("@/features/orders/actions/submit-order.action", () => ({
   submitOrder: mocks.submitOrder,
   changeOrderStatus: vi.fn(),
 }));
+vi.mock("@/features/orders/actions/private-payment.action", () => ({
+  getPurchaseStatus: vi.fn(async () => undefined),
+  refreshPrivatePayment: mocks.refreshPrivatePayment,
+}));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
     <a href={href} {...props}>
@@ -44,7 +55,7 @@ vi.mock("next/image", () => ({
   default: () => null,
 }));
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn() }),
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: mocks.refreshRoute }),
 }));
 
 import { AdminOrderDetail, Checkout, Confirmation } from "@/features/orders/client";
@@ -79,9 +90,59 @@ const adminOrder = {
   events: [],
 };
 
+const manualCheckout = {
+  cart: { ...mocks.cart, clearCart: mocks.clearCart },
+  mode: "manual" as const,
+  entry: Promise.resolve({}),
+};
+
+async function renderManualCheckout() {
+  await act(async () => {
+    render(<Checkout {...manualCheckout} />);
+  });
+}
+
 describe("order presentations", () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(cleanup);
+
+  it("refreshes a visible receipt until its payment is confirmed", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    mocks.refreshPrivatePayment.mockResolvedValue({ ok: true });
+    const order = {
+      ...placedOrder,
+      online: {
+        phase: "checking" as const,
+        canResume: false,
+        canRestart: false,
+        needsStaff: false,
+        deliveryFeeMinor: 20_000,
+        totalMinor: 145_000,
+      },
+    };
+    try {
+      const view = render(<Confirmation order={order} />);
+      expect(screen.getByRole("heading", { name: "Checking payment" })).toBeVisible();
+
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      expect(mocks.refreshPrivatePayment).toHaveBeenCalledWith(order.reference);
+      expect(mocks.refreshRoute).toHaveBeenCalledOnce();
+
+      view.rerender(
+        <Confirmation
+          order={{ ...order, status: "PAID", online: { ...order.online, phase: "paid" } }}
+        />,
+      );
+      expect(screen.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(15_000));
+      expect(mocks.refreshPrivatePayment).toHaveBeenCalledOnce();
+    } finally {
+      cleanup();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 
   it("keeps checkout submission single-flight and exposes server field errors", async () => {
     let finish: (value: { errors: Record<string, string> }) => void = () => undefined;
@@ -91,13 +152,13 @@ describe("order presentations", () => {
           finish = resolve;
         }),
     );
-    render(<Checkout cart={{ ...mocks.cart, clearCart: mocks.clearCart }} />);
+    await renderManualCheckout();
 
-    const placeOrder = screen.getByRole("button", { name: "Place order" });
+    const placeOrder = await screen.findByRole("button", { name: "Place order" });
     fireEvent.click(placeOrder);
     expect(placeOrder).toBeDisabled();
     fireEvent.click(placeOrder);
-    expect(mocks.submitOrder).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.submitOrder).toHaveBeenCalledTimes(1));
 
     finish({ errors: { customerName: "Enter your full name." } });
     await waitFor(() =>
@@ -112,12 +173,12 @@ describe("order presentations", () => {
 
   it("preserves the cart and submission key when retrying after an order error", async () => {
     mocks.submitOrder.mockResolvedValue({ error: "Please try again." });
-    render(<Checkout cart={{ ...mocks.cart, clearCart: mocks.clearCart }} />);
+    await renderManualCheckout();
 
     fireEvent.change(screen.getByRole("textbox", { name: /Full name/ }), {
       target: { value: "Ada" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Place order" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Place order" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Please try again."));
     const key = mocks.submitOrder.mock.calls[0][2];
     expect(key).toMatch(/^[0-9a-f-]{36}$/);
@@ -128,6 +189,7 @@ describe("order presentations", () => {
       mocks.cart.items,
       expect.objectContaining({ customerName: "Ada" }),
       key,
+      undefined,
     ]);
     expect(mocks.clearCart).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.getByRole("button", { name: "Place order" })).toBeEnabled());
@@ -137,8 +199,8 @@ describe("order presentations", () => {
     mocks.submitOrder
       .mockRejectedValueOnce(new Error("Network failed"))
       .mockResolvedValueOnce({ error: "Please try again." });
-    render(<Checkout cart={{ ...mocks.cart, clearCart: mocks.clearCart }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Place order" }));
+    await renderManualCheckout();
+    fireEvent.click(await screen.findByRole("button", { name: "Place order" }));
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent("Unable to place this order"),
     );
@@ -149,8 +211,8 @@ describe("order presentations", () => {
     await screen.findByRole("button", { name: "Place order" });
   });
 
-  it("clears the previous city and custom city when the delivery state changes", () => {
-    render(<Checkout cart={{ ...mocks.cart, clearCart: mocks.clearCart }} />);
+  it("clears the previous city and custom city when the delivery state changes", async () => {
+    await renderManualCheckout();
     const state = screen.getByRole("combobox", { name: "State" });
     const city = screen.getByRole("combobox", { name: "City" });
     expect(city).toBeDisabled();
@@ -165,6 +227,28 @@ describe("order presentations", () => {
     expect(screen.queryByRole("textbox", { name: /City name/ })).not.toBeInTheDocument();
     fireEvent.change(city, { target: { value: "OTHER" } });
     expect(screen.getByRole("textbox", { name: /City name/ })).toHaveValue("");
+  });
+
+  it("shows Pay and the current cart without surfacing payment history before submit", async () => {
+    const { promise, resolve } = Promise.withResolvers<CheckoutEntry>();
+    await act(async () => {
+      render(<Checkout {...manualCheckout} mode="online" entry={promise} />);
+    });
+
+    const name = screen.getByRole("textbox", { name: "Full name" });
+    fireEvent.change(name, { target: { value: "Ada" } });
+    expect(screen.getByRole("region", { name: "Order summary" })).toHaveTextContent("Quiet Fig");
+
+    await act(async () => {
+      resolve({
+        recovery: { reference: "JP-ABCDEFG", action: "continue", purchase: { items: [] } },
+      });
+    });
+    expect(screen.getByRole("button", { name: "Pay" })).toBeVisible();
+    expect(name).toHaveValue("Ada");
+    expect(screen.queryByRole("link", { name: "View order status" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Check payment status" })).not.toBeInTheDocument();
+    expect(mocks.submitOrder).not.toHaveBeenCalled();
   });
 
   it("renders privacy-safe recovery and disables an invalid WhatsApp handoff", () => {

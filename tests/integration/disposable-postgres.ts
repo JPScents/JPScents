@@ -11,7 +11,10 @@ const POSTGRES_USER = "jpscents_test";
 const POSTGRES_PORT = "5432";
 export const APPLICATION_NAME = "jpscents_integration_app";
 
-export function startDisposablePostgres({ replayMigrations = true } = {}) {
+export function startDisposablePostgres({
+  replayMigrations = true,
+  beforeMigration = undefined as string | undefined,
+} = {}) {
   for (const name of ["DATABASE_URL", "DIRECT_URL", "APP_ENV_FILE"]) {
     if (Object.hasOwn(process.env, name)) {
       throw new Error(`Unset ${name} before running the disposable PostgreSQL suite.`);
@@ -43,6 +46,10 @@ export function startDisposablePostgres({ replayMigrations = true } = {}) {
       "ON_ERROR_STOP=1",
       ...args,
     ]);
+
+  function applyMigration(name: string) {
+    sql(["--single-transaction", "--file", join(migrations, name, "migration.sql")]);
+  }
 
   function stop() {
     if (existsSync(join(data, "postmaster.pid"))) {
@@ -97,14 +104,17 @@ export function startDisposablePostgres({ replayMigrations = true } = {}) {
         throw new Error("No application migrations found.");
       }
       for (const migration of migrationDirectories) {
-        sql(["--single-transaction", "--file", join(migrations, migration, "migration.sql")]);
+        if (migration === beforeMigration) {
+          break;
+        }
+        applyMigration(migration);
       }
     }
 
     const url = new URL(`postgresql://${POSTGRES_USER}@localhost:${POSTGRES_PORT}/postgres`);
     url.searchParams.set("host", directory);
     url.searchParams.set("application_name", APPLICATION_NAME);
-    return { connectionString: url.toString(), directory, stop };
+    return { connectionString: url.toString(), directory, stop, applyMigration };
   } catch (setupError) {
     try {
       stop();

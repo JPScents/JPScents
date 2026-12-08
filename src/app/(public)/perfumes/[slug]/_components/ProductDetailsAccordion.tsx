@@ -45,19 +45,19 @@ export function ProductDetailsAccordion({ perfume }: { perfume: PublicPerfumeDet
       </AccordionItem>
       <AccordionItem value="delivery">
         <AccordionTrigger className="min-h-[74px]">
-          <Trigger title="Delivery" summary="Timing and cost confirmed for your order" />
+          <Trigger title="Delivery" summary="Timing and fees for your order" />
         </AccordionTrigger>
         <AccordionContent className="pb-5 text-[13px] leading-5 text-jp-text-secondary">
-          Delivery timing and cost are confirmed after you place the order.
+          Enter your delivery details at checkout. JPScents will follow up about delivery timing.
         </AccordionContent>
       </AccordionItem>
       <AccordionItem value="payment">
         <AccordionTrigger className="min-h-[74px]">
-          <Trigger title="Payment" summary="Details are sent after you place the order" />
+          <Trigger title="Payment" summary="Follow the instructions at checkout" />
         </AccordionTrigger>
         <AccordionContent className="pb-5 text-[13px] leading-5 text-jp-text-secondary">
-          No payment is taken online. Continue on WhatsApp after checkout to receive the payment
-          details.
+          Checkout will show how to pay for your order. If you continue on WhatsApp, keep your order
+          reference handy.
         </AccordionContent>
       </AccordionItem>
     </Accordion>

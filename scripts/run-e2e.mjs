@@ -16,11 +16,20 @@ const directory = mkdtempSync(join(tmpdir(), "jpscents-e2e-"));
 const configPath = join(directory, "supabase", "config.toml");
 const prismaConfig = join(directory, "prisma-input");
 const reportPath = join(directory, "browser-report.json");
+const paymentState = join(directory, "synthetic-paystack.json");
+const dockerConfig = join(directory, "docker-config");
 const toolEnv = {
   PATH: process.env.PATH,
   CI: "1",
   DO_NOT_TRACK: "1",
   NEXT_TELEMETRY_DISABLED: "1",
+  DOCKER_CONFIG: dockerConfig,
+  ...(process.env.DOCKER_HOST?.startsWith("unix:///")
+    ? { DOCKER_HOST: process.env.DOCKER_HOST }
+    : {}),
+  ...(process.env.PLAYWRIGHT_BROWSERS_PATH
+    ? { PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH }
+    : {}),
 };
 const supabase = ["--workdir", directory];
 let attemptedStart = false;
@@ -78,6 +87,7 @@ function isLoopback(value, port) {
 }
 
 function main() {
+  mkdirSync(dockerConfig);
   mkdirSync(join(directory, "supabase", "templates"), { recursive: true });
   copyFileSync(
     "supabase/templates/magic_link.html",
@@ -92,6 +102,7 @@ function main() {
     ),
   );
   writeFileSync(prismaConfig, "", { mode: 0o600 });
+  writeFileSync(paymentState, "{}", { mode: 0o600 });
 
   attemptedStart = true;
   run("supabase", [
@@ -117,6 +128,18 @@ function main() {
     NEXT_PUBLIC_SUPABASE_URL: stack.API_URL,
     NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: publishableKey,
     JP_SCENTS_ADMIN_EMAIL: "admin@example.test",
+    JP_CHECKOUT_MODE: "test",
+    CRON_SECRET: "synthetic-cron-for-browser-fixtures",
+    PAYSTACK_TEST_SECRET_KEY: "sk_test_synthetic_browser_fixture",
+    PAYSTACK_TEST_WEBHOOK_SCHEME: "legacy",
+    PAYSTACK_TEST_CALLBACK_ORIGIN: "http://localhost:3000",
+    PAYSTACK_TEST_CHECKOUT_ENABLED: "true",
+    PAYSTACK_TEST_MIN_AMOUNT_KOBO: "100",
+    PAYSTACK_TEST_MAX_AMOUNT_KOBO: "100000000",
+    PAYSTACK_TEST_PAYABLE_SECONDS: "1800",
+    PAYSTACK_TEST_GRACE_SECONDS: "300",
+    PAYSTACK_TEST_CAPTURE_CLOSES_SESSION: "true",
+    JP_E2E_PAYSTACK_STATE: paymentState,
   };
   run("npm", ["run", "db:migrate:deploy"], appEnv);
   run("npm", ["run", "build"], appEnv);

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { siteConfig } from "@/config/site";
 
 import type { PublicOrder } from "../types";
+import { OnlineConfirmation } from "./OnlineConfirmation";
 import { OrderSummary } from "./OrderSummary";
 
 function whatsappUrl(number: string | undefined, order: PublicOrder) {
@@ -32,8 +33,8 @@ export function Confirmation({
       <section className="mx-auto max-w-public-container px-public-gutter-mobile py-20 text-center lg:px-public-gutter-desktop">
         <h1 className="font-display text-5xl">We can’t find that order confirmation.</h1>
         <p className="mt-4 text-jp-text-secondary">
-          For privacy, order details are available only from the secure confirmation link after
-          checkout.
+          Open Checkout in the browser that placed the order, or contact JPScents with your
+          reference.
         </p>
         <div className="mt-7 flex justify-center gap-3">
           <Link
@@ -50,6 +51,9 @@ export function Confirmation({
     );
   }
   const url = whatsappUrl(businessNumber, order);
+  if (order.online) {
+    return <OnlineConfirmation order={order} status={order.online} supportUrl={url} />;
+  }
   return (
     <section className="mx-auto max-w-public-container px-public-gutter-mobile py-12 lg:px-public-gutter-desktop lg:py-16">
       <div className="grid gap-12 lg:grid-cols-[1fr_29rem]">

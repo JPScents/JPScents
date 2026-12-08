@@ -1,11 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { Suspense, use } from "react";
 
 import { siteConfig } from "@/config/site";
+import { formatNairaFromMinor } from "@/shared/utils/format-naira";
 
 import { useCheckout } from "../hooks/useCheckout";
 import type { CheckoutCart, CheckoutForm } from "../types";
+import type { CheckoutEntry, CheckoutMode, CheckoutRecovery } from "../types/checkout.types";
 import {
   CUSTOM_CITY_MAX_LENGTH,
   nigeriaStates,
@@ -13,16 +16,96 @@ import {
 } from "../constants/nigeria-locations";
 import { OrderSummary } from "./OrderSummary";
 
+function orderStatusUrl(reference: string) {
+  return `${siteConfig.routes.checkoutConfirmation}/recover?order=${reference}`;
+}
+
+function OrderStatusLink({ reference }: { reference: string }) {
+  return (
+    <Link href={orderStatusUrl(reference)} prefetch={false} className="underline">
+      View order status
+    </Link>
+  );
+}
+
+export function PendingCheckoutStatusLink({ entry }: { entry: Promise<CheckoutEntry> }) {
+  const { recovery } = use(entry);
+  return recovery ? <OrderStatusLink reference={recovery.reference} /> : null;
+}
+
+const recoveryLabels = {
+  continue: { title: "Continue your checkout", action: "Continue checkout" },
+  check: { title: "Check your payment", action: "Check payment status" },
+  view: { title: "Payment confirmed", action: "View order" },
+} satisfies Record<CheckoutRecovery["action"], { title: string; action: string }>;
+
+function CheckoutRecoveryPanel({
+  recovery,
+  restoreCart,
+}: {
+  recovery: CheckoutRecovery;
+  restoreCart?: () => void;
+}) {
+  const labels = recoveryLabels[recovery.action];
+  return (
+    <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
+      <h1 className="font-display text-5xl">{labels.title}</h1>
+      <p className="mt-4 text-jp-text-secondary">
+        {restoreCart ? "Your order details are saved." : "Your items are still in your cart."}
+      </p>
+      <div className="mt-6 flex flex-wrap items-center gap-5">
+        <Link href={orderStatusUrl(recovery.reference)} prefetch={false} className="btn-primary">
+          {labels.action}
+        </Link>
+        <Link href={siteConfig.routes.cart} onClick={restoreCart} className="text-sm underline">
+          Return to cart
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+function CartNeedsAttention() {
+  return (
+    <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
+      <h1 className="font-display text-5xl">Your cart needs attention.</h1>
+      <p className="mt-4 text-jp-text-secondary">
+        Checkout is available once your cart has available perfumes.
+      </p>
+      <Link
+        className="mt-6 inline-block border px-5 py-3 text-sm font-semibold"
+        href={siteConfig.routes.cart}
+      >
+        Return to Cart
+      </Link>
+    </section>
+  );
+}
+
+function EmptyCheckout({ entry, cart }: { entry: Promise<CheckoutEntry>; cart: CheckoutCart }) {
+  const { recovery } = use(entry);
+  return recovery ? (
+    <CheckoutRecoveryPanel
+      recovery={recovery}
+      restoreCart={() => cart.restoreCart(recovery.purchase)}
+    />
+  ) : (
+    <CartNeedsAttention />
+  );
+}
+
 function Fields({
   form,
   update,
   errors,
   fields,
+  emailRequired = false,
 }: {
   form: CheckoutForm;
   update: (field: keyof CheckoutForm, value: string) => void;
   errors: Record<string, string>;
   fields: [keyof CheckoutForm, string, string, string][];
+  emailRequired?: boolean;
 }) {
   return (
     <>
@@ -45,6 +128,7 @@ function Fields({
               onChange={(event) => update(key, event.target.value)}
               placeholder={placeholder}
               type={type}
+              required={key === "email" && emailRequired}
               inputMode={key === "whatsappNumber" ? "tel" : undefined}
               autoComplete={
                 (
@@ -69,55 +153,123 @@ function Fields({
   );
 }
 
-export function Checkout({ cart }: { cart: CheckoutCart }) {
-  const { form, errors, message, pending, cities, update, updateState, submit } = useCheckout(cart);
-  if (!cart.items.length || cart.hasInvalidLines) {
+export function Checkout({
+  cart,
+  mode,
+  entry,
+  supportUrl,
+}: {
+  cart: CheckoutCart;
+  mode: CheckoutMode;
+  entry: Promise<CheckoutEntry>;
+  supportUrl?: string;
+}) {
+  const {
+    form,
+    errors,
+    message,
+    paymentIssue,
+    recovery,
+    checkingRecovery,
+    pending,
+    cities,
+    update,
+    updateState,
+    submit,
+    quote,
+    quoteError,
+    quotePending,
+    retryQuote,
+  } = useCheckout(cart, mode);
+  const online = mode === "online";
+  let submitLabel = "Place order";
+  if (online) {
+    submitLabel = quote ? `Pay ${formatNairaFromMinor(quote.totalMinor)}` : "Pay";
+  }
+  if (pending) {
+    submitLabel = online ? "Starting payment…" : "Saving order…";
+  }
+  if (recovery) {
+    return <CheckoutRecoveryPanel recovery={recovery} />;
+  }
+  if (cart.resolutionState !== "idle" || (cart.hasInvalidLines && checkingRecovery)) {
+    const failed = cart.resolutionState === "error";
     return (
       <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
-        <h1 className="font-display text-5xl">Your cart needs attention.</h1>
-        <p className="mt-4 text-jp-text-secondary">
-          Checkout is available once your cart has available perfumes.
+        <h1 className="font-display text-6xl">Checkout</h1>
+        <p className="mt-5 text-jp-text-secondary" role={failed ? "alert" : "status"}>
+          {failed
+            ? "Cart availability could not be checked. Try again before Checkout."
+            : "Checking current availability…"}
         </p>
-        <Link
-          className="mt-6 inline-block border px-5 py-3 text-sm font-semibold"
-          href={siteConfig.routes.cart}
-        >
-          Return to Cart
-        </Link>
+        {failed ? (
+          <button type="button" onClick={cart.refreshCart} className="mt-3 text-sm underline">
+            Retry availability check
+          </button>
+        ) : null}
       </section>
     );
   }
-  const resolved = {
-    items: cart.lines
-      .filter((line) => line.isValid)
-      .map((line) => ({
-        name: line.name ?? "Perfume",
-        sizeLabel: line.sizeLabel ?? "",
-        quantity: line.requestedQuantity,
-        unitPriceMinor: line.unitPriceMinor ?? 0,
-        lineTotalMinor: line.lineAmountMinor,
-        imageUrl: line.imageUrl,
-      })),
-    subtotalMinor: cart.subtotalMinor,
-  };
+  if (!cart.items.length) {
+    return (
+      <Suspense
+        fallback={
+          <p
+            role="status"
+            className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop"
+          >
+            Checking your checkout…
+          </p>
+        }
+      >
+        <EmptyCheckout entry={entry} cart={cart} />
+      </Suspense>
+    );
+  }
+  if (cart.hasInvalidLines) {
+    return <CartNeedsAttention />;
+  }
+  const resolved = quote
+    ? {
+        online: quote,
+        subtotalMinor: quote.subtotalMinor,
+        items: quote.lines.map((line) => ({
+          ...line,
+          imageUrl: cart.lines.find((item) => item.perfumeVariantId === line.perfumeVariantId)
+            ?.imageUrl,
+          lineTotalMinor: line.quantity * line.unitPriceMinor,
+        })),
+      }
+    : {
+        items: cart.lines
+          .filter((line) => line.isValid)
+          .map((line) => ({
+            name: line.name ?? "Perfume",
+            sizeLabel: line.sizeLabel ?? "",
+            quantity: line.requestedQuantity,
+            unitPriceMinor: line.unitPriceMinor ?? 0,
+            lineTotalMinor: line.lineAmountMinor,
+            imageUrl: line.imageUrl,
+          })),
+        subtotalMinor: cart.subtotalMinor,
+      };
   return (
     <section className="mx-auto max-w-public-container px-public-gutter-mobile py-12 lg:px-public-gutter-desktop lg:py-16">
       <div className="border-b pb-8 lg:flex lg:items-end lg:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[.16em] text-jp-olive">Checkout</p>
-          <h1 className="mt-3 font-display text-6xl lg:text-7xl">Place your order</h1>
+          <h1 className="font-display text-6xl lg:text-7xl">Checkout</h1>
         </div>
         <p className="mt-4 max-w-md text-sm leading-6 text-jp-text-secondary">
-          Payment isn’t taken online. Place your order to receive a reference, then continue on
-          WhatsApp for payment and delivery.
+          {online
+            ? "Choose your delivery state, review the full total, then pay securely on Paystack."
+            : "Place your order to receive a reference, then continue on WhatsApp for payment and delivery."}
         </p>
       </div>
       <form onSubmit={submit} className="mt-10 grid gap-10 lg:grid-cols-[minmax(0,1fr)_25rem]">
         <div className="space-y-10">
-          <fieldset className="grid gap-5 border-t pt-6">
+          <fieldset disabled={pending} className="grid gap-5 border-t pt-6">
             <legend className="flex w-full items-center justify-between border-b pb-4 font-display text-3xl">
-              Contact details{" "}
-              <span className="font-sans text-xs tracking-[.14em] text-jp-olive">01</span>
+              Contact details
             </legend>
             <div className="grid gap-5 lg:grid-cols-2">
               <Fields
@@ -134,15 +286,17 @@ export function Checkout({ cart }: { cart: CheckoutCart }) {
                   form={form}
                   update={update}
                   errors={errors}
-                  fields={[["email", "Email (optional)", "you@example.com", "email"]]}
+                  fields={[
+                    ["email", online ? "Email" : "Email (optional)", "you@example.com", "email"],
+                  ]}
+                  emailRequired={online}
                 />
               </div>
             </div>
           </fieldset>
-          <fieldset className="grid gap-5 border-t pt-6">
+          <fieldset disabled={pending} className="grid gap-5 border-t pt-6">
             <legend className="flex w-full items-center justify-between border-b pb-4 font-display text-3xl">
-              Delivery details{" "}
-              <span className="font-sans text-xs tracking-[.14em] text-jp-olive">02</span>
+              Delivery details
             </legend>
             <div className="grid gap-5 lg:grid-cols-2">
               <label className="grid gap-2 text-sm font-semibold">
@@ -240,23 +394,51 @@ export function Checkout({ cart }: { cart: CheckoutCart }) {
               ]}
             />
           </fieldset>
+        </div>
+        <div className="space-y-4">
+          <OrderSummary order={resolved} awaitsQuote={online && !quote} />
+          {quotePending ? <p role="status">Checking your total…</p> : null}
+          {quoteError ? (
+            <div className="space-y-2 text-sm">
+              <p role="status">{quoteError}</p>
+              <button type="button" onClick={retryQuote} className="underline">
+                Check delivery again
+              </button>
+              {supportUrl ? (
+                <a href={supportUrl} target="_blank" rel="noreferrer" className="block underline">
+                  Contact JPScents on WhatsApp
+                </a>
+              ) : null}
+            </div>
+          ) : null}
           {message ? (
             <p role="alert" className="text-sm text-destructive">
               {message}
             </p>
           ) : null}
-          <button
-            disabled={pending}
-            className="h-14 w-full bg-jp-text-primary text-sm font-bold uppercase tracking-[.08em] text-jp-surface disabled:opacity-50"
-          >
-            {pending ? "Saving order…" : "Place order"}
-          </button>
+          {paymentIssue ? (
+            <div className="space-y-2 text-sm">
+              <p role="alert">
+                {paymentIssue.paid
+                  ? "This order is already paid."
+                  : "We couldn’t confirm payment for this order yet. Your cart is saved."}
+              </p>
+              <OrderStatusLink reference={paymentIssue.reference} />
+            </div>
+          ) : null}
+          {!paymentIssue?.paid ? (
+            <button
+              disabled={pending || mode === "paused" || (online && !quote)}
+              className="h-14 w-full bg-jp-text-primary text-sm font-bold uppercase tracking-[.08em] text-jp-surface disabled:opacity-50"
+            >
+              {submitLabel}
+            </button>
+          ) : null}
           <div className="flex justify-between gap-4 text-xs text-jp-text-secondary">
             <Link href={siteConfig.routes.cart}>← Return to Cart</Link>
-            <span>No payment is taken online.</span>
+            {online ? <span>Secure payment on Paystack</span> : null}
           </div>
         </div>
-        <OrderSummary order={resolved} />
       </form>
     </section>
   );

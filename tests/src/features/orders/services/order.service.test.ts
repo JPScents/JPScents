@@ -70,11 +70,20 @@ import {
   getOrderConfirmation,
   listOrders,
 } from "@/features/orders/server";
-import { createOrder } from "@/features/orders/services/order.service";
+import { parseOrderSubmission } from "@/features/orders/parsers/order-submission.parser";
+import { createOrder as createManualOrder } from "@/features/orders/services/order.service";
 import {
   cancelOrderAndRestoreStock as cancelOrder,
   updateOrderStatus,
 } from "@/features/orders/repositories/order.repository";
+
+async function createOrder(lines: unknown, checkout: unknown, key: unknown) {
+  const parsed = parseOrderSubmission(lines, checkout, key);
+  if (!parsed.input) {
+    return parsed;
+  }
+  return await createManualOrder(parsed.lines, parsed.input, parsed.submissionKey);
+}
 
 const id = "11111111-1111-4111-8111-111111111111";
 const checkout = {

@@ -4,12 +4,24 @@ import { Prisma } from "@/db/generated/client";
 import { prisma } from "@/db/prisma";
 
 import type { DeliveryRateChange, DeliveryRates } from "../types/delivery-rate.types";
+import { effectiveDeliveryFee } from "../utils/delivery-fee";
 
 const policyId = 1;
 class RateConflict extends Error {}
 
-async function lockDeliveryRates(tx: Prisma.TransactionClient) {
+export async function lockDeliveryRates(tx: Prisma.TransactionClient) {
   await tx.$queryRaw`SELECT "id" FROM "DeliveryRatePolicy" WHERE "id" = ${policyId} FOR SHARE`;
+}
+
+export async function findEffectiveDeliveryFee(
+  state: string,
+  db: Pick<Prisma.TransactionClient, "deliveryStateRate"> = prisma,
+) {
+  const rate = await db.deliveryStateRate.findUnique({
+    where: { state },
+    select: { overrideMinor: true, group: { select: { feeMinor: true } } },
+  });
+  return effectiveDeliveryFee(rate?.overrideMinor, rate?.group?.feeMinor);
 }
 
 async function readDeliveryRates(tx: Prisma.TransactionClient): Promise<DeliveryRates> {

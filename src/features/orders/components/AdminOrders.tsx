@@ -87,11 +87,14 @@ export function AdminOrders({
                       )}
                     </td>
                     <td>{order.itemCount}</td>
-                    <td>{formatNairaFromMinor(order.subtotalMinor)}</td>
+                    <td>{formatNairaFromMinor(order.totalMinor ?? order.subtotalMinor)}</td>
                     <td>
                       <span className="border px-2 py-1 text-xs">
                         {formatEnumLabel(order.status)}
                       </span>
+                      {order.paymentNeedsReview ? (
+                        <p className="mt-1 text-xs text-destructive">Payment review</p>
+                      ) : null}
                     </td>
                   </tr>
                 ))}
@@ -109,11 +112,14 @@ export function AdminOrders({
                   <strong>{order.reference}</strong>
                   <span className="text-xs">{formatEnumLabel(order.status)}</span>
                 </div>
+                {order.paymentNeedsReview ? (
+                  <p className="mt-1 text-xs text-destructive">Payment review</p>
+                ) : null}
                 <p className="mt-3">{order.customerName}</p>
                 <p className="text-sm text-jp-text-secondary">{order.whatsappNumber}</p>
                 <div className="mt-4 flex justify-between text-sm">
                   <span>{order.itemCount} items</span>
-                  <strong>{formatNairaFromMinor(order.subtotalMinor)}</strong>
+                  <strong>{formatNairaFromMinor(order.totalMinor ?? order.subtotalMinor)}</strong>
                 </div>
               </Link>
             ))}

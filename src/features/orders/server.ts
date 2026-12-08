@@ -9,3 +9,14 @@ export {
   listOrders,
 } from "./services/order.service";
 export { getDeliveryRatesAdmin } from "./actions/manage-delivery-rates.admin.action";
+export { isOrderReference } from "./parsers/order-submission.parser";
+export { requestPaymentVerification } from "./repositories/payment-attempt.repository";
+export { writeConfirmationCookie } from "./server/confirmation-cookie";
+export { recheckPayment, sweepDuePayments } from "./services/online-payment.service";
+export {
+  currentCheckoutMode,
+  getCheckoutEntry,
+  getPaidCheckoutPurchase,
+  getPrivateCheckoutByPayment,
+  getPrivateCheckout,
+} from "./services/private-checkout.service";

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, request, test, type Page } from "@playwright/test";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createClient } from "@supabase/supabase-js";
 
@@ -57,11 +58,11 @@ test.afterAll(async () => {
   await db?.$disconnect();
 });
 
-async function perfume(slug: string, quantity: number) {
+async function perfume(slug: string, quantity: number, name = "Synthetic Amber") {
   return db.perfume.create({
     data: {
       slug,
-      name: "Synthetic Amber",
+      name,
       scentCue: "Amber",
       description: "Synthetic browser test perfume",
       status: "PUBLISHED",
@@ -72,6 +73,14 @@ async function perfume(slug: string, quantity: number) {
     },
     include: { variants: true },
   });
+}
+
+async function fillGuestCheckout(page: Page) {
+  await page.getByLabel("Full name").fill("Synthetic Guest");
+  await page.getByLabel("WhatsApp number").fill("08031234567");
+  await page.getByLabel("Email", { exact: true }).fill("guest@example.test");
+  await page.locator('select[autocomplete="address-level2"]').selectOption("Ikeja");
+  await page.getByLabel("Delivery address").fill("1 Synthetic Street");
 }
 
 async function followMagicLink(page: Page, email: string) {
@@ -107,22 +116,57 @@ async function followMagicLink(page: Page, email: string) {
   await page.goto(link.href);
 }
 
-test("guest can retry checkout without a second order and confirmation is private", async ({
+test("guest reviews a mobile quote, recovers a lost response and sees verified payment in the originating browser", async ({
   page,
   browser,
+  context,
 }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   const product = await perfume("guest-amber", 1);
   await db.perfume.update({ where: { id: product.id }, data: { isBestseller: true } });
+  await db.deliveryStateRate.upsert({
+    where: { state: "Lagos" },
+    create: { state: "Lagos", overrideMinor: 20_000 },
+    update: { overrideMinor: 20_000 },
+  });
   const [variant] = product.variants;
   await page.goto("/perfumes/guest-amber");
   await page.getByRole("button", { name: "Add to Cart" }).click();
   await expect(page.getByRole("dialog", { name: "Your cart" })).toBeVisible();
   await page.goto("/checkout");
-  await page.getByLabel("Full name").fill("Synthetic Guest");
-  await page.getByLabel("WhatsApp number").fill("08031234567");
-  await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
-  await page.locator('select[autocomplete="address-level2"]').selectOption("Ikeja");
-  await page.getByLabel("Delivery address").fill("1 Synthetic Street");
+  const secondTab = await context.newPage();
+  try {
+    await secondTab.goto("/checkout");
+    await Promise.all(
+      [page, secondTab].map((tab) =>
+        tab.locator('select[autocomplete="address-level1"]').selectOption("Lagos"),
+      ),
+    );
+    await expect(page.getByRole("button", { name: /^Pay / })).toBeEnabled();
+    await expect(secondTab.getByRole("button", { name: /^Pay / })).toBeEnabled();
+  } finally {
+    await secondTab.close();
+  }
+
+  await fillGuestCheckout(page);
+
+  const orderCount = () =>
+    db.order.count({ where: { items: { some: { perfumeVariantId: variant.id } } } });
+  const pay = page.getByRole("button", { name: /^Pay / });
+  await db.deliveryStateRate.update({ where: { state: "Lagos" }, data: { overrideMinor: 15_000 } });
+  await db.perfumeVariant.update({ where: { id: variant.id }, data: { priceMinor: 125_000 } });
+  await pay.focus();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("alert").filter({ hasText: "Review the updated total" }),
+  ).toBeVisible();
+  expect(await orderCount()).toBe(0);
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("guest@example.test");
+  await expect(page.getByRole("region", { name: "Order summary" })).toContainText("₦150");
+  const submittedCart = await page.evaluate(() => localStorage.getItem("jpscents.cart"));
+  if (!submittedCart) {
+    throw new Error("Expected the saved original cart.");
+  }
 
   let lostResponse = false;
   await page.route("**/checkout", async (route) => {
@@ -132,42 +176,241 @@ test("guest can retry checkout without a second order and confirmation is privat
       route.request().headers()["next-action"]
     ) {
       lostResponse = true;
-      await route.fetch({ maxRedirects: 0 });
+      // The real server commits, but the isolated HTTP client keeps Set-Cookie out of the browser.
+      const upstream = await request.newContext();
+      try {
+        const submission = route.request();
+        await upstream.fetch(submission, {
+          headers: await submission.allHeaders(),
+          maxRedirects: 0,
+        });
+      } finally {
+        await upstream.dispose();
+      }
       await route.fulfill({ status: 503, body: "Synthetic interrupted response" });
       return;
     }
     await route.continue();
   });
-  const place = page.getByRole("button", { name: "Place order" });
-  await place.click();
-  const orderCount = () =>
-    db.order.count({ where: { items: { some: { perfumeVariantId: variant.id } } } });
-  await expect
-    .poll(orderCount, { message: "the first request committed despite the interruption" })
-    .toBe(1);
-  expect(lostResponse, "the test interrupted the first checkout response").toBe(true);
+  await pay.click();
+  await expect.poll(orderCount).toBe(1);
+  expect(lostResponse).toBe(true);
   await expect(
     page.getByText("Unable to place this order. Please try again.", { exact: true }),
   ).toBeVisible();
-  await place.click();
-  await expect(page.getByRole("heading", { name: "Your order is confirmed." })).toBeVisible();
+  const confirmationWasDropped = !(await context.cookies()).some(
+    (item) => item.name === "jpscents.order-confirmation",
+  );
+  expect(confirmationWasDropped).toBe(true);
+
+  const saved = await db.order.findFirstOrThrow({
+    where: { items: { some: { perfumeVariantId: variant.id } } },
+    include: { onlineCheckout: { include: { attempts: true } }, statusEvents: true },
+  });
+  expect(saved.statusEvents).toHaveLength(1);
+  expect(saved.onlineCheckout?.totalMinor).toBe(140_000);
+  expect(saved.onlineCheckout?.attempts).toHaveLength(1);
+  const attempt = saved.onlineCheckout?.attempts[0];
+  expect(Boolean(attempt?.publishedAt)).toBe(true);
+  if (!attempt) {
+    throw new Error("Expected a published synthetic checkout attempt.");
+  }
+
+  const callback = `${origin}/checkout/confirm/return?reference=${attempt.reference}`;
+  const orderStatus = page.getByRole("link", { name: "View order status" });
+  await expect(orderStatus).toHaveCount(0);
+  await pay.click();
+  await expect(orderStatus).toBeVisible();
+  const recoveryUrl = await orderStatus.getAttribute("href");
+  if (!recoveryUrl) {
+    throw new Error("Expected the originating browser's order recovery link.");
+  }
+  const recoveryTab = await context.newPage();
+  try {
+    await recoveryTab.goto("/checkout");
+    const recoveredStatus = recoveryTab.getByRole("link", { name: "Continue checkout" });
+    await expect(recoveredStatus).toHaveAttribute("href", recoveryUrl);
+    await recoveredStatus.click();
+    await recoveryTab.route("https://checkout.paystack.com/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<h1>Synthetic Paystack checkout</h1>" }),
+    );
+    await recoveryTab.getByRole("button", { name: "Continue to Paystack" }).click();
+    await expect(
+      recoveryTab.getByRole("heading", { name: "Synthetic Paystack checkout" }),
+    ).toBeVisible();
+    await writeFile(
+      setting("JP_E2E_PAYSTACK_STATE"),
+      JSON.stringify({ [attempt.reference]: new Date().toISOString() }),
+    );
+    await recoveryTab.goto(callback);
+    await expect(recoveryTab.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
+    await expect(recoveryTab.getByRole("link", { name: "Open cart, 0 items" })).toBeVisible();
+    await expect(recoveryTab.getByText("1 Synthetic Street")).toHaveCount(0);
+  } finally {
+    await recoveryTab.close();
+  }
+
+  await expect(page.getByRole("link", { name: "Open cart, 0 items" })).toBeVisible();
+  await page.evaluate((cart) => localStorage.setItem("jpscents.cart", cart), submittedCart);
+  await page.reload();
+  await expect(page.getByRole("link", { name: "View order", exact: true })).toHaveAttribute(
+    "href",
+    recoveryUrl,
+  );
+  await expect(pay).toHaveCount(0);
   expect(await orderCount()).toBe(1);
+  expect(await db.orderStatusEvent.count({ where: { orderId: saved.id, toStatus: "PAID" } })).toBe(
+    1,
+  );
   expect(await db.perfumeVariant.findUniqueOrThrow({ where: { id: variant.id } })).toMatchObject({
     quantity: 0,
   });
   expect(await db.perfume.findUniqueOrThrow({ where: { id: product.id } })).toMatchObject({
     isBestseller: false,
   });
-  await expect(page.getByText("1 Synthetic Street")).toHaveCount(0);
-
   const signedOut = await browser.newPage();
   try {
-    await signedOut.goto(`${origin}/checkout/confirm`);
-    await expect(
-      signedOut.getByRole("heading", { name: /can’t find that order confirmation/ }),
-    ).toBeVisible();
+    const unavailable = signedOut.getByRole("heading", {
+      name: /can’t find that order confirmation/,
+    });
+    await signedOut.goto(callback);
+    await expect(unavailable).toBeVisible();
+    await signedOut.goto(`/checkout/confirm?order=${saved.reference}&restored=1`);
+    await expect(unavailable).toBeVisible();
   } finally {
     await signedOut.close();
+  }
+});
+
+test("Back and Paystack Close preserve the cart and an unconfirmed expiry cannot start over", async ({
+  page,
+}) => {
+  const previous = await perfume("expired-checkout", 1, "Previous perfume");
+  const current = await perfume("replacement-checkout", 1, "Current perfume");
+  const [variant] = previous.variants;
+  await db.deliveryStateRate.upsert({
+    where: { state: "Lagos" },
+    create: { state: "Lagos", overrideMinor: 20_000 },
+    update: { overrideMinor: 20_000 },
+  });
+  await page.route("https://checkout.paystack.com/**", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: `<h1>Synthetic Paystack checkout</h1><a href="${origin}/checkout">Close</a>`,
+    }),
+  );
+
+  await page.goto("/perfumes/expired-checkout");
+  await page.getByRole("button", { name: "Add to Cart" }).click();
+  await expect(page.getByRole("dialog", { name: "Your cart" })).toBeVisible();
+  await page.goto("/checkout");
+  await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
+  await fillGuestCheckout(page);
+  const submittedCart = await page.evaluate(() => localStorage.getItem("jpscents.cart"));
+  if (!submittedCart) {
+    throw new Error("Expected the saved original cart.");
+  }
+  expect(await db.perfumeVariant.findUniqueOrThrow({ where: { id: variant.id } })).toMatchObject({
+    quantity: 1,
+  });
+  await page.getByRole("button", { name: /^Pay / }).click();
+  await expect(page.getByRole("heading", { name: "Synthetic Paystack checkout" })).toBeVisible();
+  const saved = await db.order.findFirstOrThrow({
+    where: { items: { some: { perfumeVariantId: variant.id } } },
+  });
+  const attempt = await db.paymentAttempt.findFirstOrThrow({ where: { orderId: saved.id } });
+  const recoveryUrl = `/checkout/confirm/recover?order=${saved.reference}`;
+  const continueCheckout = page.getByRole("link", { name: "Continue checkout", exact: true });
+  const hostedCheckout = page.url();
+  await page.goBack();
+  await expect(continueCheckout).toHaveAttribute("href", recoveryUrl);
+  await expect(page.getByRole("link", { name: "Return to cart", exact: true })).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("jpscents.cart"))).toBe(submittedCart);
+  await continueCheckout.click();
+  await page.getByRole("button", { name: "Continue to Paystack", exact: true }).click();
+  await expect(page).toHaveURL(hostedCheckout);
+  await page.getByRole("link", { name: "Close", exact: true }).click();
+  await expect(continueCheckout).toHaveAttribute("href", recoveryUrl);
+  expect(await page.evaluate(() => localStorage.getItem("jpscents.cart"))).toBe(submittedCart);
+  expect(await db.perfumeVariant.findUniqueOrThrow({ where: { id: variant.id } })).toMatchObject({
+    quantity: 0,
+  });
+
+  const now = Date.now();
+  await db.onlineCheckout.update({
+    where: { orderId: saved.id },
+    data: {
+      initializeBy: new Date(now - 3_000),
+      paymentCutoff: new Date(now - 2_000),
+      holdUntil: new Date(now - 1_000),
+      attempts: { updateMany: { where: {}, data: { nextCheckAt: new Date(now + 60_000) } } },
+    },
+  });
+  const release = await page.request.get(`${origin}/api/cron/payments`, {
+    headers: { authorization: `Bearer ${setting("CRON_SECRET")}` },
+  });
+  expect(release.ok()).toBe(true);
+  expect(await db.order.findUniqueOrThrow({ where: { id: saved.id } })).toMatchObject({
+    status: "CANCELLED",
+    stockRestoredAt: expect.any(Date),
+  });
+
+  await page.reload();
+  const checkPaymentStatus = page.getByRole("link", { name: "Check payment status", exact: true });
+  await expect(checkPaymentStatus).toHaveAttribute("href", recoveryUrl);
+  await checkPaymentStatus.click();
+  await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Start over" })).toHaveCount(0);
+  expect(await db.paymentAttempt.count({ where: { orderId: saved.id } })).toBe(1);
+  expect(await db.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).toMatchObject({
+    closedAt: null,
+  });
+
+  await page.goto("/perfumes/replacement-checkout");
+  await page.getByRole("button", { name: "Add to Cart" }).click();
+  await expect(page.getByRole("dialog", { name: "Your cart" })).toBeVisible();
+  await page.goto("/checkout");
+  await expect(page).toHaveURL(`${origin}/checkout`);
+  const summary = page.getByRole("region", { name: "Order summary" });
+  await expect(summary).toContainText("Current perfume");
+  await expect(summary).toContainText("Previous perfume");
+  await expect(continueCheckout).toHaveCount(0);
+  await expect(checkPaymentStatus).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Pay", exact: true })).toBeVisible();
+  await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
+  await fillGuestCheckout(page);
+  await page.getByLabel("Delivery address").fill("2 Synthetic Street");
+  const pay = page.getByRole("button", { name: /^Pay / });
+  await expect(pay).toBeEnabled();
+  await expect(continueCheckout).toHaveCount(0);
+  await pay.click();
+  await expect(page.getByRole("heading", { name: "Synthetic Paystack checkout" })).toBeVisible();
+  expect(
+    await db.order.count({
+      where: { items: { some: { perfumeVariantId: current.variants[0].id } } },
+    }),
+  ).toBe(1);
+  const latest = await db.order.findFirstOrThrow({
+    where: { items: { some: { perfumeVariantId: current.variants[0].id } } },
+  });
+  expect(await db.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).toMatchObject({
+    closedAt: null,
+  });
+
+  await page.goto(`${origin}/checkout/confirm/return?reference=${attempt.reference}`);
+  await expect(page).toHaveURL(`${origin}/checkout/confirm?order=${saved.reference}&restored=1`);
+  await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
+
+  const otherTab = await page.context().newPage();
+  try {
+    await otherTab.goto(`/checkout/confirm/recover?order=${latest.reference}`);
+    await expect(otherTab.getByRole("region", { name: "Order summary" })).toContainText(
+      "Current perfume",
+    );
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
+  } finally {
+    await otherTab.close();
   }
 });
 
@@ -204,7 +447,7 @@ test("Admin magic link allows image upload, stock conflict handling and cancella
   const callbackDestination = new URL(page.url());
   expect(callbackDestination.pathname, "Admin magic link callback destination").toBe("/admin");
 
-  await test.step("save and reload an inherited delivery fee", async () => {
+  await test.step("preview, save, and reload an inherited delivery fee", async () => {
     await page.goto("/admin/orders");
     await page.getByRole("link", { name: "Delivery rates" }).click();
     await page.getByLabel("Group name").fill("Standard delivery");
@@ -214,6 +457,7 @@ test("Admin magic link allows image upload, stock conflict handling and cancella
 
     await page.getByLabel("Destination", { exact: true }).selectOption("FCT");
     await page.getByLabel("Assigned group").selectOption({ label: "Standard delivery" });
+    await expect(page.getByText(/FCT will move from no group/)).toBeVisible();
     await page.getByRole("button", { name: "Save destination" }).click();
     const fctRow = page
       .getByRole("row")

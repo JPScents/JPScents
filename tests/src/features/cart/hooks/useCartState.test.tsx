@@ -109,7 +109,7 @@ describe("cart state lifecycle", () => {
     await waitFor(() => expect(resolveCart).toHaveBeenCalledTimes(1));
   });
 
-  it("syncs storage events and clears persistence before checkout navigation", async () => {
+  it("clears only the paid purchase, including after another tab updates storage", async () => {
     const { result } = renderHook(useCartState);
     await waitFor(() => expect(result.current.isHydrated).toBe(true));
     act(() =>
@@ -121,10 +121,45 @@ describe("cart state lifecycle", () => {
       ),
     );
     await waitFor(() => expect(result.current.count).toBe(2));
+    expect(result.current.purchaseId).toBeUndefined();
     act(() => result.current.clearCart());
     expect(JSON.parse(store.get("jpscents.cart")!).items).toEqual([]);
     expect(result.current.lines).toEqual([]);
     act(() => result.current.addItem(id, 1));
+    const previous = result.current.items;
+    const purchaseId = result.current.purchaseId;
+    act(() => result.current.changeQuantity(id, 2));
+    act(() => result.current.clearCart({ items: previous, purchaseId }));
+    expect(result.current.count).toBe(2);
+    expect(result.current.purchaseId).toBe(purchaseId);
+    act(() => result.current.clearCart());
+    act(() => result.current.addItem(id, 1));
+    expect(result.current.purchaseId).not.toBe(purchaseId);
+    const fromAnotherTab = {
+      version: 1,
+      items: [{ perfumeVariantId: id, quantity: 3 }],
+      purchaseId: crypto.randomUUID(),
+    };
+    store.set("jpscents.cart", JSON.stringify(fromAnotherTab));
+    act(() =>
+      result.current.clearCart({
+        items: result.current.items,
+        purchaseId: result.current.purchaseId,
+      }),
+    );
+    expect(result.current.items).toEqual(fromAnotherTab.items);
+    expect(JSON.parse(store.get("jpscents.cart")!)).toEqual(fromAnotherTab);
+    act(() =>
+      result.current.clearCart({ items: [{ perfumeVariantId: id, quantity: 3 }], purchaseId }),
+    );
+    expect(result.current.count).toBe(3);
+    act(() =>
+      result.current.clearCart({
+        ...fromAnotherTab,
+        items: fromAnotherTab.items.map((line) => ({ ...line })),
+      }),
+    );
+    expect(result.current.count).toBe(0);
     act(() => window.dispatchEvent(new StorageEvent("storage", { key: null, newValue: null })));
     expect(result.current.count).toBe(0);
   });

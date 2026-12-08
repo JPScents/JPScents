@@ -88,3 +88,7 @@ Hosted GitHub and Vercel gates, production upload behaviour, live RLS and Storag
 ## Milestone 6 changes against the baseline
 
 [PR #1](https://github.com/JPScents/JPScents/pull/1) addresses GAP-002 through GAP-005. Catalogue owns stock participation in the Orders transaction, an absolute Admin adjustment checks the observed quantity, and new order snapshots retain placed facts alongside the original relations. Existing orders retain a labelled fallback. The original baseline above records the audited revision. Consult the PR for exact candidate evidence and disposition.
+
+## Milestone 8 adoption
+
+Accepted ADR-0013 v6 extends INV-02–04 and INV-06 for enrolled guest payments. Milestone 8 must preserve the deployed D2–D4 work and the legacy order values and controls. The historical findings and test results above retain their original revisions. Adoption evidence covers quote and payment races, private recovery, forward migration and browser-role isolation, hosted Paystack Test lifecycles, and scheduled reconciliation. The independent review and hosted outcomes belong to the exact candidate PR. [ADR-0013 v6](../architecture/adr/0013-self-serve-guest-checkout.md) · [Verification contract](VERIFICATION_CONTRACT.md#enrolled-online-checkout)

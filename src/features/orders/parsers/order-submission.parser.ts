@@ -5,7 +5,7 @@ import { parseCheckoutInput } from "./checkout.parser";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function parseLines(lines: unknown): OrderCartLine[] | null {
+export function parseCheckoutLines(lines: unknown): OrderCartLine[] | null {
   if (!Array.isArray(lines) || !lines.length) {
     return null;
   }
@@ -26,7 +26,8 @@ function parseLines(lines: unknown): OrderCartLine[] | null {
     ) {
       return null;
     }
-    merged.set(perfumeVariantId, (merged.get(perfumeVariantId) ?? 0) + quantity);
+    const id = perfumeVariantId.toLowerCase();
+    merged.set(id, (merged.get(id) ?? 0) + quantity);
   }
 
   if ([...merged.values()].some((quantity) => quantity > commerceConfig.maximumVariantQuantity)) {
@@ -40,7 +41,7 @@ export function parseOrderSubmission(
   checkoutRaw: unknown,
   submissionKey: unknown,
 ) {
-  const lines = parseLines(linesRaw);
+  const lines = parseCheckoutLines(linesRaw);
   const parsed = parseCheckoutInput(checkoutRaw);
   if (!lines) {
     return { error: "Your cart is empty or invalid. Return to Cart and try again." } as const;
@@ -54,4 +55,20 @@ export function parseOrderSubmission(
   }
 
   return { lines, input, submissionKey } as const;
+}
+
+export function parseQuoteFingerprint(raw: unknown) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const { fingerprint } = raw as { fingerprint?: unknown };
+  return typeof fingerprint === "string" && /^[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : null;
+}
+
+export function isCheckoutPurchaseId(value: unknown): value is string {
+  return typeof value === "string" && UUID.test(value);
+}
+
+export function isOrderReference(value: unknown): value is string {
+  return typeof value === "string" && /^JP-[23456789A-HJ-NP-Z]{7}$/.test(value);
 }

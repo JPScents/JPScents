@@ -1,4 +1,4 @@
-import type { PrismaClient } from "../../src/db/generated/client";
+import type { Prisma } from "../../src/db/generated/client";
 
 const perfumes = [
   {
@@ -78,7 +78,7 @@ const perfumes = [
   },
 ] as const;
 
-export async function seedDemoCatalogue(prisma: PrismaClient) {
+export async function seedDemoCatalogue(prisma: Prisma.TransactionClient) {
   for (const perfume of perfumes) {
     await prisma.perfume.upsert({
       where: { id: perfume.id },

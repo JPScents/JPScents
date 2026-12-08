@@ -34,8 +34,8 @@ function unavailable() {
   });
 }
 
-export default {
-  fetch(request, env, context) {
+const worker = {
+  fetch(request: Request, env, context) {
     const url = new URL(request.url);
     const target = matchTarget(env.VERCEL_ENV);
     if (!target) {
@@ -69,4 +69,21 @@ export default {
       return result;
     });
   },
+
+  async scheduled(_controller, env, context) {
+    const target = matchTarget(env.VERCEL_ENV);
+    if (!target || !env.CRON_SECRET) {
+      throw new Error("Payment reconciliation is unavailable for this Worker.");
+    }
+
+    const request = new Request(new URL("/api/cron/payments", target.origin), {
+      headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
+    });
+    const response = await worker.fetch(request, env, context);
+    if (!response.ok) {
+      throw new Error(`Payment reconciliation failed with HTTP ${response.status}.`);
+    }
+  },
 } satisfies ExportedHandler<Cloudflare.Env>;
+
+export default worker;
