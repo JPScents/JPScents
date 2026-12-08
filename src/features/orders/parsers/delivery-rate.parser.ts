@@ -1,5 +1,5 @@
 import { MAX_CHECKOUT_MINOR } from "../constants/checkout-money";
-import type { DeliveryRateChange } from "../types/checkout.types";
+import type { DeliveryRateChange } from "../types/delivery-rate.types";
 import { isNigerianState } from "../validators/delivery-location.validator";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

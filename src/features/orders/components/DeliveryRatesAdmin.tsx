@@ -11,7 +11,7 @@ import {
 } from "../actions/manage-delivery-rates.admin.action";
 import { MAX_CHECKOUT_MINOR } from "../constants/checkout-money";
 import { nigeriaStates } from "../constants/nigeria-locations";
-import type { DeliveryRateChange, DeliveryRates } from "../types/checkout.types";
+import type { DeliveryRateChange, DeliveryRates } from "../types/delivery-rate.types";
 import { effectiveDeliveryFee } from "../utils/delivery-fee";
 
 const input = "min-h-11 w-full border bg-jp-admin-surface px-3 text-sm";

@@ -3,7 +3,7 @@ import "server-only";
 import { Prisma } from "@/db/generated/client";
 import { prisma } from "@/db/prisma";
 
-import type { DeliveryRateChange, DeliveryRates } from "../types/checkout.types";
+import type { DeliveryRateChange, DeliveryRates } from "../types/delivery-rate.types";
 import { effectiveDeliveryFee } from "../utils/delivery-fee";
 
 const policyId = 1;

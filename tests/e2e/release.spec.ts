@@ -447,16 +447,26 @@ test("Admin magic link allows image upload, stock conflict handling and cancella
   const callbackDestination = new URL(page.url());
   expect(callbackDestination.pathname, "Admin magic link callback destination").toBe("/admin");
 
-  await page.goto("/admin/orders/delivery-rates");
-  await page.getByLabel("Group name").fill("Synthetic South East");
-  await page.getByLabel("Group rate in kobo").fill("25000");
-  await page.getByRole("button", { name: "Save group" }).click();
-  await expect(page.getByRole("status")).toHaveText("Delivery rates saved.");
-  await page.getByLabel("Destination", { exact: true }).selectOption("Anambra");
-  await page.getByLabel("Assigned group").selectOption({ label: "Synthetic South East" });
-  await expect(page.getByText(/Anambra will move from no group/)).toBeVisible();
-  await page.getByRole("button", { name: "Save destination" }).click();
-  await expect(page.getByRole("row", { name: /Anambra/ })).toContainText("₦250");
+  await test.step("preview, save, and reload an inherited delivery fee", async () => {
+    await page.goto("/admin/orders");
+    await page.getByRole("link", { name: "Delivery rates" }).click();
+    await page.getByLabel("Group name").fill("Standard delivery");
+    await page.getByLabel("Group rate in kobo").fill("300000");
+    await page.getByRole("button", { name: "Save group", exact: true }).click();
+    await expect(page.getByRole("status")).toContainText("Delivery rates saved.");
+
+    await page.getByLabel("Destination", { exact: true }).selectOption("FCT");
+    await page.getByLabel("Assigned group").selectOption({ label: "Standard delivery" });
+    await expect(page.getByText(/FCT will move from no group/)).toBeVisible();
+    await page.getByRole("button", { name: "Save destination" }).click();
+    const fctRow = page
+      .getByRole("row")
+      .filter({ has: page.getByRole("rowheader", { name: "FCT", exact: true }) });
+    await expect(fctRow).toContainText("₦3,000");
+    await page.reload();
+    await expect(fctRow).toContainText("Standard delivery");
+    await expect(fctRow).toContainText("₦3,000");
+  });
 
   const editUrl = `/admin/perfumes/${product.id}`;
   await page.goto(editUrl);
@@ -521,6 +531,8 @@ test("a signed-in non-Admin cannot open Admin or write private image objects", a
   expect(Boolean(otp.error)).toBe(false);
   await followMagicLink(page, otherEmail);
   await page.goto("/admin/perfumes");
+  await expect(page).toHaveURL(/\/admin\/login/);
+  await page.goto("/admin/orders/delivery-rates");
   await expect(page).toHaveURL(/\/admin\/login/);
 
   const session = await unprivileged.auth.signInWithPassword({
