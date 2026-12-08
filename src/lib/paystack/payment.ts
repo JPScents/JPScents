@@ -78,7 +78,8 @@ async function requestPaystack(mode: PaymentMode, path: string, body?: object) {
       method: body ? "POST" : "GET",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: body ? JSON.stringify(body) : undefined,
-      redirect: "error",
+      // Workers supports manual redirects. The status check below rejects them.
+      redirect: "manual",
       cache: "no-store",
       signal: AbortSignal.timeout(6000),
     });

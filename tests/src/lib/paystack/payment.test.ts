@@ -121,6 +121,14 @@ describe("Paystack transport", () => {
     await expect(verifyPaystack("TEST", reference)).resolves.toBeNull();
   });
 
+  it("rejects a provider redirect on an authenticated request", async () => {
+    providerFetch.mockResolvedValueOnce(Response.redirect("https://example.test/", 307));
+
+    await expect(verifyPaystack("TEST", reference)).resolves.toBeNull();
+    expect(providerFetch).toHaveBeenCalledOnce();
+    expect(providerFetch.mock.calls[0][1]).toMatchObject({ redirect: "manual" });
+  });
+
   it("rejects an unpaid status with a conflicting payment timestamp", async () => {
     response({ ...successful, status: "failed" });
     response({ ...successful, status: "abandoned", paid_at: null, paidAt: successful.paid_at });
