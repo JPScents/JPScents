@@ -344,7 +344,7 @@ describe("PostgreSQL approved acceptance", () => {
     }
   });
 
-  it("checks a signed charge with an active hold ahead of older work", async () => {
+  it("checks active holds ahead of older work even if a webhook is missing", async () => {
     const olderOrder = await enroll();
     const older = await expose(olderOrder);
     const olderCheckAt = new Date(Date.now() - 60_000);
@@ -356,6 +356,11 @@ describe("PostgreSQL approved acceptance", () => {
     const signed = await expose(await enroll());
     const paid = capture(signed.reference, new Date());
     await requestPaymentVerification(signed.reference, "TEST", false, paid.capture!.transactionId);
+    const unsigned = await expose(await enroll());
+    await observer.paymentAttempt.update({
+      where: { id: unsigned.id },
+      data: { nextCheckAt: new Date(Date.now() - 30_000) },
+    });
 
     expect(await listDuePaymentReferences(new Date(), 1)).toEqual([
       { reference: signed.reference },
@@ -371,7 +376,10 @@ describe("PostgreSQL approved acceptance", () => {
     ]);
 
     await verify(signed.reference, paid);
-    expect(await listDuePaymentReferences(new Date(), 1)).toEqual([{ reference: older.reference }]);
+    expect(await listDuePaymentReferences(new Date(), 2)).toEqual([
+      { reference: unsigned.reference },
+      { reference: older.reference },
+    ]);
   });
 
   it("handles group moves, standalone and zero overrides, stale saves and protected deletion", async () => {

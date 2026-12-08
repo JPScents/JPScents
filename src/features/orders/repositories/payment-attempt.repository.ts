@@ -216,19 +216,21 @@ function verificationDue(now: Date) {
 }
 
 export async function listDuePaymentReferences(now: Date, take: number) {
-  // Verify signed charges while their stock holds can still be honored.
+  // Check active holds first so a missing webhook can still settle before expiry.
   return await prisma.$queryRaw<Array<{ reference: string }>>`
     SELECT a.reference FROM "PaymentAttempt" AS a
     JOIN "OnlineCheckout" AS c ON c."orderId" = a."orderId"
     JOIN "Order" AS o ON o.id = c."orderId"
     WHERE ${verificationDue(now)}
       AND (a."verificationLeaseUntil" IS NULL OR a."verificationLeaseUntil" <= ${now})
-    ORDER BY (
-      o.status = 'AWAITING_PAYMENT' AND c."holdUntil" > ${now} AND EXISTS (
+    ORDER BY CASE
+      WHEN o.status <> 'AWAITING_PAYMENT' OR c."holdUntil" <= ${now} THEN 2
+      WHEN EXISTS (
         SELECT 1 FROM "PaymentChargeSignal" AS signal
         WHERE signal."attemptId" = a.id AND signal."processedAt" IS NULL
-      )
-    ) DESC, a."nextCheckAt" ASC, a.id ASC
+      ) THEN 0
+      ELSE 1
+    END, a."nextCheckAt" ASC, a.id ASC
     LIMIT ${take}
   `;
 }
