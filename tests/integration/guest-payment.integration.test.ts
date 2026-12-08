@@ -45,6 +45,7 @@ import {
 import {
   claimPaymentInitialization,
   claimVerification,
+  listDuePaymentReferences,
   publishCheckoutLink,
   requestPaymentVerification,
   takeDueChargeSignals,
@@ -341,6 +342,36 @@ describe("PostgreSQL approved acceptance", () => {
       expect(saved.statusEvents).toHaveLength(1);
       expect(await stock(order.variantId)).toBe(1);
     }
+  });
+
+  it("checks a signed charge with an active hold ahead of older work", async () => {
+    const olderOrder = await enroll();
+    const older = await expose(olderOrder);
+    const olderCheckAt = new Date(Date.now() - 60_000);
+    await paymentWindow(olderOrder, true);
+    await observer.paymentAttempt.update({
+      where: { id: older.id },
+      data: { nextCheckAt: olderCheckAt },
+    });
+    const signed = await expose(await enroll());
+    const paid = capture(signed.reference, new Date());
+    await requestPaymentVerification(signed.reference, "TEST", false, paid.capture!.transactionId);
+
+    expect(await listDuePaymentReferences(new Date(), 1)).toEqual([
+      { reference: signed.reference },
+    ]);
+
+    await requestPaymentVerification(older.reference, "TEST", false, String(++providerId));
+    await observer.paymentAttempt.update({
+      where: { id: older.id },
+      data: { nextCheckAt: olderCheckAt },
+    });
+    expect(await listDuePaymentReferences(new Date(), 1)).toEqual([
+      { reference: signed.reference },
+    ]);
+
+    await verify(signed.reference, paid);
+    expect(await listDuePaymentReferences(new Date(), 1)).toEqual([{ reference: older.reference }]);
   });
 
   it("handles group moves, standalone and zero overrides, stale saves and protected deletion", async () => {
