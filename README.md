@@ -180,6 +180,8 @@ Keep the database connection, Supabase publishable key, Admin addresses, and Wha
 
 For the live Worker, record its active version and trigger settings for rollback. Build the reviewed revision with `npm ci && npm run build:cloudflare -- --mode production`. Upload an inactive version with `npm exec -- cf workers versions create --prebuilt --mode production`. Keep `JP_CHECKOUT_MODE=manual` for the initial release. Apply any required migrations and complete the release checks before promoting the version.
 
+With the Paystack Live timeout verified for the offered channels, set `PAYSTACK_LIVE_VERIFIED_UNPAID_CLOSURE_STATUS=failed,abandoned`. The app uses those results only for a server verification started after the saved payment cutoff.
+
 After promotion, apply the triggers from that build with `npm exec -- cf workers triggers deploy --prebuilt --mode production`. Verify both storefront routes, Admin sign-in, and one completed Production sweep. [Deploy triggers](https://developers.cloudflare.com/cf/projects/#deploy-triggers)
 
 If rolling back to a version without the scheduled handler, pause new online payments and reconcile issued attempts first. Restore the recorded trigger settings before promoting the rollback version.

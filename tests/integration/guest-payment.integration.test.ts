@@ -788,16 +788,22 @@ describe("PostgreSQL approved acceptance", () => {
     });
   });
 
-  it("restarts only after a published session has verified unpaid closure past the cutoff", async () => {
+  it.each(["failed", "abandoned"])("retries after verified %s expiry", async (status) => {
     const f = await enroll();
     const attempt = await expose(f);
     vi.stubEnv("PAYSTACK_TEST_SECRET_KEY", "sk_test_fixture");
-    vi.stubEnv("PAYSTACK_TEST_VERIFIED_UNPAID_CLOSURE_STATUS", "failed");
+    vi.stubEnv("PAYSTACK_TEST_VERIFIED_UNPAID_CLOSURE_STATUS", "failed,abandoned");
+    let providerStatus = status;
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       expect(url).toBe(`https://api.paystack.co/transaction/verify/${attempt.reference}`);
       return Response.json({
         status: true,
-        data: { reference: attempt.reference, domain: "test", status: "failed", paid_at: null },
+        data: {
+          reference: attempt.reference,
+          domain: "test",
+          status: providerStatus,
+          paid_at: null,
+        },
       });
     });
     const check = async () => {
@@ -814,6 +820,13 @@ describe("PostgreSQL approved acceptance", () => {
       });
 
       await paymentWindow(f);
+      providerStatus = "pending";
+      expect(await check()).toEqual({ released: false });
+      expect(canRestartOnlineOrder((await findPrivateCheckout(f.browserHash, f.reference))!)).toBe(
+        false,
+      );
+
+      providerStatus = status;
       expect(await check()).toEqual({ released: true });
       expect(await releaseOnlineHold(f.orderId)).toBe(false);
       expect(await stock(f.variantId)).toBe(2);
