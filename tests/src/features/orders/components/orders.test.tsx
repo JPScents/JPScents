@@ -6,6 +6,7 @@ import type { CheckoutEntry } from "@/features/orders";
 const mocks = vi.hoisted(() => ({
   submitOrder: vi.fn(),
   cancelOrderAdmin: vi.fn(),
+  getPurchaseStatus: vi.fn(async () => undefined),
   refreshPrivatePayment: vi.fn(),
   refreshRoute: vi.fn(),
   clearCart: vi.fn(),
@@ -41,7 +42,7 @@ vi.mock("@/features/orders/actions/submit-order.action", () => ({
   changeOrderStatus: vi.fn(),
 }));
 vi.mock("@/features/orders/actions/private-payment.action", () => ({
-  getPurchaseStatus: vi.fn(async () => undefined),
+  getPurchaseStatus: mocks.getPurchaseStatus,
   refreshPrivatePayment: mocks.refreshPrivatePayment,
 }));
 vi.mock("next/link", () => ({
@@ -248,7 +249,36 @@ describe("order presentations", () => {
     expect(name).toHaveValue("Ada");
     expect(screen.queryByRole("link", { name: "View order status" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check payment status" })).not.toBeInTheDocument();
+    expect(mocks.getPurchaseStatus).not.toHaveBeenCalled();
     expect(mocks.submitOrder).not.toHaveBeenCalled();
+  });
+
+  it("offers a single retry after the expired payment is cleared", () => {
+    const order = {
+      ...placedOrder,
+      online: {
+        phase: "expired" as const,
+        canResume: false,
+        canRestart: false,
+        needsStaff: false,
+        deliveryFeeMinor: 20_000,
+        totalMinor: 145_000,
+      },
+    };
+    const view = render(<Confirmation order={order} />);
+    expect(screen.getByRole("heading", { name: "Payment session ended" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Try again" })).not.toBeInTheDocument();
+
+    view.rerender(
+      <Confirmation
+        order={{ ...order, status: "CANCELLED", online: { ...order.online, canRestart: true } }}
+      />,
+    );
+    expect(screen.getByRole("link", { name: "Try again" })).toHaveAttribute(
+      "href",
+      `/checkout?after=${order.reference}`,
+    );
+    expect(screen.queryByRole("button", { name: "Check payment status" })).not.toBeInTheDocument();
   });
 
   it("renders privacy-safe recovery and disables an invalid WhatsApp handoff", () => {

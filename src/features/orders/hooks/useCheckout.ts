@@ -51,10 +51,13 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   const [quoteVersion, retryQuote] = useState(0);
   const { items, purchaseId, hasInvalidLines } = cart;
   const paymentIssue = payment?.items === items ? payment.issue : undefined;
-  const recovery = savedPurchase?.items === items ? savedPurchase.recovery : undefined;
-  const checkingRecovery = mode === "online" && items.length > 0 && savedPurchase?.items !== items;
+  // The last unit may be unavailable because it is reserved by this browser's own order.
+  const needsRecovery = mode === "online" && hasInvalidLines && items.length > 0;
+  const recovery =
+    needsRecovery && savedPurchase?.items === items ? savedPurchase.recovery : undefined;
+  const checkingRecovery = needsRecovery && savedPurchase?.items !== items;
   useEffect(() => {
-    if (mode !== "online" || !items.length) {
+    if (!needsRecovery) {
       return;
     }
     let current = true;
@@ -84,11 +87,10 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
       current = false;
       window.removeEventListener("pageshow", restoreAfterBack);
     };
-  }, [items, mode, purchaseId]);
+  }, [items, needsRecovery, purchaseId]);
   const quoteKey = JSON.stringify([form.deliveryState, items, purchaseId, quoteVersion]);
   const shouldQuote =
     mode === "online" &&
-    !recovery &&
     !hasInvalidLines &&
     isNigerianState(form.deliveryState) &&
     items.length > 0;
@@ -135,7 +137,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
     event.preventDefault();
     if (
       submitting.current ||
-      recovery ||
+      hasInvalidLines ||
       paymentIssue?.paid ||
       mode === "paused" ||
       (mode === "online" && !quote)

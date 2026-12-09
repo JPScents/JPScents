@@ -13,7 +13,7 @@ import { OrderSummary } from "./OrderSummary";
 const titles: Record<OnlineOrderStatus["phase"], string> = {
   checking: "Checking payment",
   paid: "Payment confirmed",
-  expired: "Your stock hold expired",
+  expired: "Payment session ended",
   cancelled: "Order cancelled",
   review: "Your payment needs review",
 };
@@ -25,13 +25,13 @@ function statusDescription(status: OnlineOrderStatus) {
   if (status.phase === "cancelled") {
     return "This order was cancelled after the refund was verified.";
   }
-  if (status.phase === "expired") {
-    return status.canRestart
-      ? "Your stock is no longer reserved. You can start a new order at current prices and availability."
-      : "Your stock is no longer reserved. We’re checking whether payment settled. Contact support if you paid.";
-  }
   if (status.phase === "review" || status.needsStaff) {
     return "JPScents staff need to check this payment. Contact support with your order reference.";
+  }
+  if (status.phase === "expired") {
+    return status.canRestart
+      ? "Your items are saved. You can try again."
+      : "Your items are saved. We’re checking whether the payment went through.";
   }
   if (status.canResume) {
     return "Your order is saved. Continue to Paystack when you’re ready to pay.";
@@ -83,9 +83,7 @@ export function OnlineConfirmation({
     start(async () => {
       try {
         const result = await refreshPrivatePayment(reference);
-        setMessage(
-          "error" in result ? (result.error ?? "Could not check payment.") : "Status refreshed.",
-        );
+        setMessage("error" in result ? (result.error ?? "Could not check payment.") : "");
         router.refresh();
       } catch {
         setMessage("Could not check payment. Try again shortly.");
@@ -118,11 +116,6 @@ export function OnlineConfirmation({
           <p className="mt-5 max-w-xl leading-7 text-jp-text-secondary">
             {statusDescription(status)}
           </p>
-          {status.needsStaff && status.phase === "expired" ? (
-            <p className="mt-2 text-sm text-jp-text-secondary">
-              This order is flagged for staff review.
-            </p>
-          ) : null}
         </div>
         <div className="mt-7 flex flex-wrap gap-3">
           {status.canResume ? (
@@ -130,14 +123,14 @@ export function OnlineConfirmation({
               Continue to Paystack
             </button>
           ) : null}
-          {status.phase !== "paid" && !status.canRestart && !status.canResume ? (
+          {status.phase === "checking" && !status.canResume ? (
             <button type="button" className="btn-primary" onClick={refresh} disabled={pending}>
               {pending ? "Checking…" : "Check payment status"}
             </button>
           ) : null}
           {status.canRestart ? (
             <Link href={`/checkout?after=${reference}`} className="btn-primary">
-              Start over
+              Try again
             </Link>
           ) : null}
           {status.phase === "paid" ? (
@@ -154,27 +147,29 @@ export function OnlineConfirmation({
             </Link>
           ) : null}
         </div>
-        <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-jp-text-secondary">
-          {supportUrl ? (
-            <a href={supportUrl} target="_blank" rel="noreferrer" className="underline">
-              Contact JPScents
-            </a>
-          ) : null}
-          <button
-            type="button"
-            className="underline"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(reference);
-                setMessage("Reference copied.");
-              } catch {
-                setMessage("Copy the order reference shown above.");
-              }
-            }}
-          >
-            Copy reference
-          </button>
-        </div>
+        {!status.canRestart ? (
+          <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-jp-text-secondary">
+            {supportUrl ? (
+              <a href={supportUrl} target="_blank" rel="noreferrer" className="underline">
+                Contact JPScents
+              </a>
+            ) : null}
+            <button
+              type="button"
+              className="underline"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(reference);
+                  setMessage("Reference copied.");
+                } catch {
+                  setMessage("Copy the order reference shown above.");
+                }
+              }}
+            >
+              Copy reference
+            </button>
+          </div>
+        ) : null}
         <p className="mt-3 text-sm" role="status">
           {message}
         </p>

@@ -217,27 +217,24 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   }
 
   const callback = `${origin}/checkout/confirm/return?reference=${attempt.reference}`;
+  const recoveryUrl = `/checkout/confirm/recover?order=${saved.reference}`;
   const orderStatus = page.getByRole("link", { name: "View order status" });
   await expect(orderStatus).toHaveCount(0);
-  await pay.click();
-  await expect(orderStatus).toBeVisible();
-  const recoveryUrl = await orderStatus.getAttribute("href");
-  if (!recoveryUrl) {
-    throw new Error("Expected the originating browser's order recovery link.");
-  }
   const recoveryTab = await context.newPage();
   try {
-    await recoveryTab.goto("/checkout");
-    const recoveredStatus = recoveryTab.getByRole("link", { name: "Continue checkout" });
-    await expect(recoveredStatus).toHaveAttribute("href", recoveryUrl);
-    await recoveredStatus.click();
     await recoveryTab.route("https://checkout.paystack.com/**", (route) =>
       route.fulfill({ contentType: "text/html", body: "<h1>Synthetic Paystack checkout</h1>" }),
     );
+    await recoveryTab.goto("/checkout");
+    const resume = recoveryTab.getByRole("link", { name: "Continue checkout" });
+    await expect(resume).toHaveAttribute("href", recoveryUrl);
+    await resume.click();
     await recoveryTab.getByRole("button", { name: "Continue to Paystack" }).click();
+    await expect(recoveryTab).toHaveURL(`https://checkout.paystack.com/${attempt.reference}`);
     await expect(
       recoveryTab.getByRole("heading", { name: "Synthetic Paystack checkout" }),
     ).toBeVisible();
+    expect(await orderCount()).toBe(1);
     await writeFile(
       setting("JP_E2E_PAYSTACK_STATE"),
       JSON.stringify({ [attempt.reference]: new Date().toISOString() }),
@@ -356,12 +353,19 @@ test("Back and Paystack Close preserve the cart and an unconfirmed expiry cannot
   });
 
   await page.reload();
-  const checkPaymentStatus = page.getByRole("link", { name: "Check payment status", exact: true });
-  await expect(checkPaymentStatus).toHaveAttribute("href", recoveryUrl);
-  await checkPaymentStatus.click();
-  await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Start over" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Checkout", exact: true })).toBeVisible();
+  await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
+  await fillGuestCheckout(page);
+  await page.getByRole("button", { name: /^Pay / }).click();
+  await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(`${origin}/checkout`);
+  expect(await page.evaluate(() => localStorage.getItem("jpscents.cart"))).toBe(submittedCart);
   expect(await db.paymentAttempt.count({ where: { orderId: saved.id } })).toBe(1);
+  expect(
+    await db.order.count({
+      where: { items: { some: { perfumeVariantId: variant.id } } },
+    }),
+  ).toBe(1);
   expect(await db.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } })).toMatchObject({
     closedAt: null,
   });
@@ -375,7 +379,6 @@ test("Back and Paystack Close preserve the cart and an unconfirmed expiry cannot
   await expect(summary).toContainText("Current perfume");
   await expect(summary).toContainText("Previous perfume");
   await expect(continueCheckout).toHaveCount(0);
-  await expect(checkPaymentStatus).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Pay", exact: true })).toBeVisible();
   await page.locator('select[autocomplete="address-level1"]').selectOption("Lagos");
   await fillGuestCheckout(page);
@@ -399,7 +402,8 @@ test("Back and Paystack Close preserve the cart and an unconfirmed expiry cannot
 
   await page.goto(`${origin}/checkout/confirm/return?reference=${attempt.reference}`);
   await expect(page).toHaveURL(`${origin}/checkout/confirm?order=${saved.reference}&restored=1`);
-  await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payment session ended" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Try again", exact: true })).toHaveCount(0);
 
   const otherTab = await page.context().newPage();
   try {
@@ -408,7 +412,7 @@ test("Back and Paystack Close preserve the cart and an unconfirmed expiry cannot
       "Current perfume",
     );
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Your stock hold expired" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Payment session ended" })).toBeVisible();
   } finally {
     await otherTab.close();
   }

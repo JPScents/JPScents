@@ -184,7 +184,11 @@ export function Checkout({
   const online = mode === "online";
   let submitLabel = "Place order";
   if (online) {
-    submitLabel = quote ? `Pay ${formatNairaFromMinor(quote.totalMinor)}` : "Pay";
+    if (paymentIssue && !paymentIssue.paid) {
+      submitLabel = "Try again";
+    } else {
+      submitLabel = quote ? `Pay ${formatNairaFromMinor(quote.totalMinor)}` : "Pay";
+    }
   }
   if (pending) {
     submitLabel = online ? "Starting payment…" : "Saving order…";
@@ -421,9 +425,9 @@ export function Checkout({
               <p role="alert">
                 {paymentIssue.paid
                   ? "This order is already paid."
-                  : "We couldn’t confirm payment for this order yet. Your cart is saved."}
+                  : "We’re still confirming the previous payment with Paystack. Your cart is saved."}
               </p>
-              <OrderStatusLink reference={paymentIssue.reference} />
+              {paymentIssue.paid ? <OrderStatusLink reference={paymentIssue.reference} /> : null}
             </div>
           ) : null}
           {!paymentIssue?.paid ? (
