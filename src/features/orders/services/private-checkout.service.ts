@@ -1,7 +1,5 @@
 import "server-only";
 
-import { checkoutModeSetting, readPaymentTerms } from "@/config/payments";
-
 import {
   checkoutPurchaseId,
   findPrivateCheckout,
@@ -11,16 +9,9 @@ import {
 import { releaseOnlineHold } from "../repositories/online-order-lifecycle.repository";
 import { readCheckoutBrowser } from "../server/checkout-cookie";
 import type { OrderCartLine } from "../types";
-import type { CheckoutEntry, CheckoutMode, CheckoutRecovery } from "../types/checkout.types";
+import type { CheckoutEntry, CheckoutRecovery } from "../types/checkout.types";
 import { canRestartOnlineOrder, canResumeOnlineOrder, canShopAgain } from "../utils/payment-policy";
 import { recheckPayment } from "./online-payment.service";
-
-export function currentCheckoutMode(): CheckoutMode {
-  if (readPaymentTerms()) {
-    return "online";
-  }
-  return checkoutModeSetting() === "manual" ? "manual" : "paused";
-}
 
 export async function getPrivateCheckout(reference?: string) {
   const hash = await readCheckoutBrowser();

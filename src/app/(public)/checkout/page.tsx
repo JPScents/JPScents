@@ -3,9 +3,11 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { PendingCheckoutStatusLink } from "@/features/orders/client";
-import { currentCheckoutMode, getCheckoutEntry, isOrderReference } from "@/features/orders/server";
+import { getCheckoutAccess, getCheckoutEntry, isOrderReference } from "@/features/orders/server";
 
 import { Checkout } from "./_components/Checkout";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   robots: { index: false, follow: false },
@@ -20,7 +22,7 @@ export default async function CheckoutPage({
   const { after } = await searchParams;
   const restartFrom = isOrderReference(after) ? after : undefined;
   const entry = getCheckoutEntry(restartFrom);
-  const mode = currentCheckoutMode();
+  const { mode } = await getCheckoutAccess();
   const businessNumber = process.env.JP_SCENTS_WHATSAPP_NUMBER;
   const supportUrl =
     businessNumber && /^\d{7,15}$/.test(businessNumber)

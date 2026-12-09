@@ -1,6 +1,7 @@
 import "server-only";
 
 export { AdminOrders } from "./components/AdminOrders";
+export { getCheckoutAccess } from "./server/checkout-access";
 export { readConfirmationCookie } from "./server/confirmation-cookie";
 export {
   getOrderByReference,
@@ -14,7 +15,6 @@ export { requestPaymentVerification } from "./repositories/payment-attempt.repos
 export { writeConfirmationCookie } from "./server/confirmation-cookie";
 export { recheckPayment, sweepDuePayments } from "./services/online-payment.service";
 export {
-  currentCheckoutMode,
   getCheckoutEntry,
   getPaidCheckoutPurchase,
   getPrivateCheckoutByPayment,

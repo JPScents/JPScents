@@ -1,6 +1,5 @@
 "use server";
 
-import { checkoutModeSetting, readPaymentTerms } from "@/config/payments";
 import type { OrderStatus } from "@/db/generated/client";
 
 import { parseCheckoutInput } from "../parsers/checkout.parser";
@@ -10,6 +9,7 @@ import {
   parseOrderSubmission,
   parseQuoteFingerprint,
 } from "../parsers/order-submission.parser";
+import { getCheckoutAccess } from "../server/checkout-access";
 import { readCheckoutBrowser } from "../server/checkout-cookie";
 import { writeConfirmationCookie } from "../server/confirmation-cookie";
 import { startOrResumePayment } from "../services/online-payment.service";
@@ -66,11 +66,11 @@ export async function submitOrder(
     return { error: "Refresh checkout and try again." };
   }
   const purchaseId = cartId?.toLowerCase();
-  if (checkoutModeSetting() === "manual") {
+  const { mode, terms } = await getCheckoutAccess();
+  if (mode === "manual") {
     return await submitManualOrder(lines, checkout, consent, purchaseId);
   }
 
-  const terms = readPaymentTerms();
   if (!terms) {
     return { error: "Online checkout is temporarily paused." };
   }

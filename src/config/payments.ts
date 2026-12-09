@@ -46,12 +46,7 @@ export function readVerifiedUnpaidClosureStatus(mode: PaymentMode) {
   return status === "failed" || status === "abandoned" ? status : null;
 }
 
-export function readPaymentTerms(): PaymentTerms | null {
-  const setting = checkoutModeSetting();
-  if (setting !== "test" && setting !== "live") {
-    return null;
-  }
-  const mode = setting === "test" ? "TEST" : "LIVE";
+export function readPaymentTerms(mode: PaymentMode): PaymentTerms | null {
   const key = (name: string) => process.env[`PAYSTACK_${mode}_${name}`];
   const minimumMinor = positiveInteger(key("MIN_AMOUNT_KOBO"));
   const maximumMinor = positiveInteger(key("MAX_AMOUNT_KOBO"));

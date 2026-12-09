@@ -1,6 +1,6 @@
 import "server-only";
 
-import { readPaymentTerms, readVerifiedUnpaidClosureStatus } from "@/config/payments";
+import { readVerifiedUnpaidClosureStatus } from "@/config/payments";
 import {
   initializePaystack,
   lookupPaystackRefund,
@@ -24,9 +24,14 @@ import {
   recordPaymentVerification,
   recordRefundVerification,
 } from "../repositories/payment-verification.repository";
+import { getCheckoutAccess } from "../server/checkout-access";
 
 export async function startOrResumePayment(orderId: string, browserHash: string) {
-  const result = await claimPaymentInitialization(orderId, browserHash, readPaymentTerms()?.mode);
+  const { mayResume, terms } = await getCheckoutAccess();
+  if (!mayResume) {
+    return null;
+  }
+  const result = await claimPaymentInitialization(orderId, browserHash, terms?.mode);
   if (!result) {
     return null;
   }
@@ -34,11 +39,7 @@ export async function startOrResumePayment(orderId: string, browserHash: string)
     return result.url ?? null;
   }
   const url = await initializePaystack(result.request);
-  if (
-    !url ||
-    !readPaymentTerms() ||
-    !(await publishCheckoutLink(orderId, result.request.id, url))
-  ) {
+  if (!url || !(await publishCheckoutLink(orderId, result.request.id, url))) {
     return null;
   }
   return url;

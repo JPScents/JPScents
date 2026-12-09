@@ -6,6 +6,8 @@ const mocks = vi.hoisted(() => ({
   createOrder: vi.fn(),
   createOnlineOrder: vi.fn(),
   checkPreviousCheckout: vi.fn(),
+  getCheckoutQuote: vi.fn(),
+  claimPaymentInitialization: vi.fn(),
   startOrResumePayment: vi.fn(),
   updateOrderStatus: vi.fn(),
   cancelOrder: vi.fn(),
@@ -22,8 +24,14 @@ vi.mock("@/features/orders/services/private-checkout.service", () => ({
   checkPreviousCheckout: mocks.checkPreviousCheckout,
   getPreviousPurchase: vi.fn(),
 }));
+vi.mock("@/features/orders/services/checkout-quote.service", () => ({
+  getCheckoutQuote: mocks.getCheckoutQuote,
+}));
 vi.mock("@/features/orders/services/online-payment.service", () => ({
   startOrResumePayment: mocks.startOrResumePayment,
+}));
+vi.mock("@/features/orders/repositories/payment-attempt.repository", () => ({
+  claimPaymentInitialization: mocks.claimPaymentInitialization,
 }));
 vi.mock("@/features/orders/repositories/order.repository", () => ({
   updateOrderStatus: mocks.updateOrderStatus,
@@ -31,7 +39,9 @@ vi.mock("@/features/orders/repositories/order.repository", () => ({
 }));
 import { changeOrderStatus } from "@/features/orders/actions/change-order-status.admin.action";
 import { cancelOrderAdmin } from "@/features/orders/actions/cancel-order.admin.action";
+import { quoteCheckout } from "@/features/orders/actions/quote-checkout.action";
 import { submitOrder } from "@/features/orders/actions/submit-order.action";
+import { getCheckoutAccess } from "@/features/orders/server/checkout-access";
 import { readConfirmationCookie } from "@/features/orders/server/confirmation-cookie";
 
 describe("order server actions", () => {
@@ -128,6 +138,145 @@ describe("order server actions", () => {
     mocks.createOrder.mockResolvedValue({ error: "Invalid cart." });
     await expect(submitOrder(lines, buyer, manualKey)).resolves.toEqual({ error: "Invalid cart." });
     expect(mocks.cookies.set).not.toHaveBeenCalled();
+  });
+});
+
+describe("tester-only Live checkout", () => {
+  const tester = { id: "admitted-admin", email: "tester@example.test" };
+  const lines = [{ perfumeVariantId: "11111111-1111-4111-8111-111111111111", quantity: 1 }];
+  const buyer = {
+    customerName: "Synthetic name",
+    whatsappNumber: "08031234567",
+    email: "buyer@example.test",
+    deliveryState: "Lagos",
+    deliveryCity: "Ikeja",
+    deliveryAddress: "Synthetic address",
+  };
+  const consent = { fingerprint: "a".repeat(64) };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.cookies.get.mockReturnValue({ value: "b".repeat(43) });
+    for (const [name, value] of Object.entries({
+      JP_CHECKOUT_MODE: "manual",
+      CRON_SECRET: "synthetic-cron-for-tests",
+      PAYSTACK_LIVE_PILOT_ADMIN_ID: tester.id,
+      PAYSTACK_LIVE_SECRET_KEY: "sk_live_fixture",
+      PAYSTACK_LIVE_CHECKOUT_ENABLED: "true",
+      PAYSTACK_LIVE_CALLBACK_ORIGIN: "https://shop.example.test",
+      PAYSTACK_LIVE_WEBHOOK_SCHEME: "legacy",
+      PAYSTACK_LIVE_MIN_AMOUNT_KOBO: "1000000",
+      PAYSTACK_LIVE_MAX_AMOUNT_KOBO: "1000000",
+      PAYSTACK_LIVE_PAYABLE_SECONDS: "900",
+      PAYSTACK_LIVE_GRACE_SECONDS: "1200",
+      PAYSTACK_LIVE_CAPTURE_CLOSES_SESSION: "true",
+    })) {
+      vi.stubEnv(name, value);
+    }
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([null, { id: "other-admin", email: "other@example.test" }])(
+    "keeps manual checkout available and blocks Live quotes and payment for %j",
+    async (admin) => {
+      mocks.getCurrentAdmin.mockResolvedValue(admin);
+      mocks.createOrder.mockResolvedValue({ order: { reference: "JP-MANUAL" }, duplicate: false });
+
+      await expect(getCheckoutAccess()).resolves.toEqual({ mode: "manual", mayResume: false });
+      await expect(quoteCheckout("Lagos", lines)).resolves.toMatchObject({
+        error: expect.any(String),
+      });
+      await submitOrder(lines, buyer, consent);
+      expect(mocks.createOrder).not.toHaveBeenCalled();
+      expect(mocks.getCheckoutQuote).not.toHaveBeenCalled();
+      expect(mocks.createOnlineOrder).not.toHaveBeenCalled();
+      expect(mocks.startOrResumePayment).not.toHaveBeenCalled();
+
+      const manualKey = "22222222-2222-4222-8222-222222222222";
+      await expect(submitOrder(lines, buyer, manualKey)).resolves.toMatchObject({
+        order: { reference: "JP-MANUAL" },
+      });
+    },
+  );
+
+  it("lets the selected signed-in Admin quote and submit one eligible total", async () => {
+    mocks.getCurrentAdmin.mockResolvedValue(tester);
+    mocks.getCheckoutQuote.mockResolvedValue({ quote: { totalMinor: 1000000 } });
+    mocks.createOnlineOrder.mockResolvedValue({
+      saved: {
+        id: "pilot-order",
+        reference: "JP-PILOT",
+        confirmationToken: "confirmation-fixture",
+      },
+    });
+    const paymentUrl = "https://checkout.paystack.com/synthetic";
+    mocks.startOrResumePayment.mockResolvedValue(paymentUrl);
+
+    await expect(quoteCheckout("Lagos", lines)).resolves.toEqual({
+      quote: { totalMinor: 1000000 },
+    });
+    await expect(submitOrder(lines, buyer, consent)).resolves.toEqual({
+      reference: "JP-PILOT",
+      paymentUrl,
+    });
+    expect(mocks.createOnlineOrder).toHaveBeenCalledWith(
+      lines,
+      expect.objectContaining({ email: buyer.email }),
+      expect.objectContaining({
+        terms: expect.objectContaining({
+          mode: "LIVE",
+          minimumMinor: 1000000,
+          maximumMinor: 1000000,
+          payableSeconds: 900,
+          graceSeconds: 1200,
+        }),
+      }),
+    );
+  });
+
+  it("requires the existing Live readiness settings and keeps public Live gated", async () => {
+    mocks.getCurrentAdmin.mockResolvedValue(tester);
+    vi.stubEnv("PAYSTACK_LIVE_CAPTURE_CLOSES_SESSION", "");
+    await expect(getCheckoutAccess()).resolves.toMatchObject({ mode: "manual" });
+    vi.stubEnv("PAYSTACK_LIVE_CAPTURE_CLOSES_SESSION", "true");
+    vi.stubEnv("JP_CHECKOUT_MODE", "live");
+    await expect(getCheckoutAccess()).resolves.toEqual({ mode: "paused", mayResume: false });
+  });
+
+  it("requires the tester's signed-in session to retrieve an issued payment link", async () => {
+    const { startOrResumePayment } = await vi.importActual<
+      typeof import("@/features/orders/services/online-payment.service")
+    >("@/features/orders/services/online-payment.service");
+    const paymentUrl = "https://checkout.paystack.com/synthetic";
+    mocks.claimPaymentInitialization.mockResolvedValue({ url: paymentUrl });
+    mocks.getCurrentAdmin.mockResolvedValue(null);
+    await expect(startOrResumePayment("pilot-order", "browser-hash")).resolves.toBeNull();
+    expect(mocks.claimPaymentInitialization).not.toHaveBeenCalled();
+
+    mocks.getCurrentAdmin.mockResolvedValue(tester);
+    await expect(startOrResumePayment("pilot-order", "browser-hash")).resolves.toBe(paymentUrl);
+    expect(mocks.claimPaymentInitialization).toHaveBeenCalledWith(
+      "pilot-order",
+      "browser-hash",
+      "LIVE",
+    );
+
+    mocks.getCurrentAdmin.mockResolvedValue(null);
+    mocks.claimPaymentInitialization.mockClear();
+    for (const setting of ["test", "paused"]) {
+      vi.stubEnv("JP_CHECKOUT_MODE", setting);
+      await expect(startOrResumePayment("pilot-order", "browser-hash")).resolves.toBeNull();
+    }
+    expect(mocks.claimPaymentInitialization).not.toHaveBeenCalled();
+
+    mocks.getCurrentAdmin.mockResolvedValue(tester);
+    await expect(startOrResumePayment("pilot-order", "browser-hash")).resolves.toBe(paymentUrl);
+    expect(mocks.claimPaymentInitialization).toHaveBeenCalledWith(
+      "pilot-order",
+      "browser-hash",
+      undefined,
+    );
   });
 });
 
