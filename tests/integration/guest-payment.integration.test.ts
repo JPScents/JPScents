@@ -738,7 +738,12 @@ describe("PostgreSQL approved acceptance", () => {
       status: "failed",
       capture: null,
     };
-    await verify(attempt.reference, failed);
+    await verify(attempt.reference, null);
+    expect(
+      await observer.paymentAttempt.findUniqueOrThrow({ where: { id: attempt.id } }),
+    ).toMatchObject({
+      resumeBlocked: true,
+    });
     expect(await claimPaymentInitialization(f.orderId, f.browserHash, "TEST")).toEqual({
       url: hostedUrl,
     });

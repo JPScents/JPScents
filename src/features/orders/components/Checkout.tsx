@@ -425,7 +425,7 @@ export function Checkout({
               <p role="alert">
                 {paymentIssue.paid
                   ? "This order is already paid."
-                  : "We’re still confirming the previous payment with Paystack. Your cart is saved."}
+                  : "Paystack is still checking your last checkout session. Your cart is saved."}
               </p>
               {paymentIssue.paid ? <OrderStatusLink reference={paymentIssue.reference} /> : null}
             </div>

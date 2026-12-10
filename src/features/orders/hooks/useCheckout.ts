@@ -1,7 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+  type FormEvent,
+} from "react";
 
 import { siteConfig } from "@/config/site";
 
@@ -9,6 +16,12 @@ import { getPurchaseStatus } from "../actions/private-payment.action";
 import { quoteCheckout } from "../actions/quote-checkout.action";
 import { submitOrder } from "../actions/submit-order.action";
 import { nigeriaLocations } from "../constants/nigeria-locations";
+import {
+  emptyCheckoutForm,
+  readCheckoutDraft,
+  readCheckoutDraftSnapshot,
+  saveCheckoutDraft,
+} from "../storage/checkout-draft-storage";
 import type { CheckoutCart, CheckoutForm } from "../types";
 import type {
   CheckoutMode,
@@ -17,6 +30,10 @@ import type {
   CheckoutRecovery,
 } from "../types/checkout.types";
 import { isNigerianState } from "../validators/delivery-location.validator";
+
+// The tab's draft is written only when leaving checkout. It is read again on return.
+const subscribeToDraft = () => () => {};
+const noDraft = () => null;
 
 export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   const router = useRouter();
@@ -33,16 +50,8 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   const [pending, start] = useTransition();
   const submissionKey = useRef<string | null>(null);
   const submitting = useRef(false);
-  const [form, setForm] = useState<CheckoutForm>({
-    customerName: "",
-    whatsappNumber: "",
-    email: "",
-    deliveryState: "",
-    deliveryCity: "",
-    customCity: "",
-    deliveryAddress: "",
-    orderNote: "",
-  });
+  const [editedForm, setForm] = useState<CheckoutForm>();
+  const draft = useSyncExternalStore(subscribeToDraft, readCheckoutDraftSnapshot, noDraft);
   const [quoteState, setQuoteState] = useState<{
     key: string;
     quote?: CheckoutQuote;
@@ -50,6 +59,8 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   }>();
   const [quoteVersion, retryQuote] = useState(0);
   const { items, purchaseId, hasInvalidLines } = cart;
+  const form =
+    editedForm ?? (mode === "online" ? readCheckoutDraft(draft, cart) : emptyCheckoutForm);
   const paymentIssue = payment?.items === items ? payment.issue : undefined;
   // The last unit may be unavailable because it is reserved by this browser's own order.
   const needsRecovery = mode === "online" && hasInvalidLines && items.length > 0;
@@ -127,9 +138,14 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   const quotePending = shouldQuote && quoteState?.key !== quoteKey;
 
   const update = (field: keyof CheckoutForm, value: string) =>
-    setForm((previous) => ({ ...previous, [field]: value }));
+    setForm((previous) => ({ ...(previous ?? form), [field]: value }));
   const updateState = (deliveryState: string) =>
-    setForm((previous) => ({ ...previous, deliveryState, deliveryCity: "", customCity: "" }));
+    setForm((previous) => ({
+      ...(previous ?? form),
+      deliveryState,
+      deliveryCity: "",
+      customCity: "",
+    }));
   const cities = isNigerianState(form.deliveryState)
     ? nigeriaLocations[form.deliveryState]
     : undefined;
@@ -190,6 +206,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
           cart.clearCart({ items, purchaseId });
         }
         if ("paymentUrl" in result && result.paymentUrl) {
+          saveCheckoutDraft({ items, purchaseId }, form);
           window.location.assign(result.paymentUrl);
           return;
         }

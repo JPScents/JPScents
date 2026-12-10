@@ -199,7 +199,7 @@ describe("online admission boundary", () => {
     expect(mocks.startOrResumePayment).not.toHaveBeenCalled();
   });
 
-  it("reuses a payable session when the customer submits the same cart", async () => {
+  it("reopens the same payable session while the provider status is unresolved", async () => {
     const saved = {
       id: "existing-order",
       reference: "JP-ABCDEFG",
@@ -212,12 +212,13 @@ describe("online admission boundary", () => {
       ...saved,
       onlineCheckout: {
         paymentCutoff: new Date(Date.now() + 60_000),
+        captureClosesSession: true,
         attempts: [
           {
             publishedAt: new Date(),
             retiredAt: null,
             closedAt: null,
-            resumeBlocked: false,
+            resumeBlocked: true,
             captures: [],
             chargeSignals: [],
           },
