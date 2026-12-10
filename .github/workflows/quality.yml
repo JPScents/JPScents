@@ -106,3 +106,39 @@ jobs:
           path: ${{ runner.temp }}/quality-evidence/
           if-no-files-found: error
           retention-days: 14
+
+  deploy-production:
+    name: Deploy JPScents Production
+    needs: quality
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: cloudflare-production
+      url: https://jpscents.shop
+    concurrency:
+      group: jpscents-cloudflare-production
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build the reviewed production revision
+        run: npm run build:cloudflare -- --mode production
+
+      - name: Publish the tested version and verify the live site
+        env:
+          CLOUDFLARE_ACCOUNT_ID: 4042d62d54cde217afa4fe1e6ab560e6
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PRODUCTION_API_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/deploy-production.mjs
