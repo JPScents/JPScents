@@ -1,6 +1,6 @@
 import "server-only";
 
-import { readPaymentTerms, readVerifiedUnpaidClosureStatus } from "@/config/payments";
+import { readPaymentTerms, readVerifiedUnpaidClosureStatuses } from "@/config/payments";
 import {
   initializePaystack,
   lookupPaystackRefund,
@@ -63,12 +63,10 @@ export async function recheckPayment(reference: string, force = false, includeRe
     }
   } else {
     const observed = await verifyPaystack(lease.checkout.mode, lease.reference);
-    refunds = await recordPaymentVerification(
-      lease,
-      observed,
-      includeRefunds,
-      readVerifiedUnpaidClosureStatus(lease.checkout.mode),
+    const unpaidStatus = readVerifiedUnpaidClosureStatuses(lease.checkout.mode).find(
+      (status) => status === observed?.status,
     );
+    refunds = await recordPaymentVerification(lease, observed, includeRefunds, unpaidStatus);
   }
   if (refunds.length) {
     const checked = await Promise.all(

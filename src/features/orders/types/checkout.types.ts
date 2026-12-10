@@ -24,6 +24,8 @@ export type CheckoutEntry = {
   restart?: CartPurchase;
 };
 
-export type CheckoutRecovery = { reference: string; action: "continue" | "check" | "view" };
+export type CheckoutRecovery =
+  | { reference: string; action: "continue"; totalMinor: number }
+  | { reference: string; action: "check" | "view" };
 
 export type CheckoutPaymentIssue = { reference: string; paid: boolean };

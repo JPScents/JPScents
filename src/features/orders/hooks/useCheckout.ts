@@ -1,7 +1,14 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition, type FormEvent } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+  type FormEvent,
+} from "react";
 
 import { siteConfig } from "@/config/site";
 
@@ -9,6 +16,12 @@ import { getPurchaseStatus } from "../actions/private-payment.action";
 import { quoteCheckout } from "../actions/quote-checkout.action";
 import { submitOrder } from "../actions/submit-order.action";
 import { nigeriaLocations } from "../constants/nigeria-locations";
+import {
+  emptyCheckoutForm,
+  readCheckoutDraft,
+  readCheckoutDraftSnapshot,
+  saveCheckoutDraft,
+} from "../storage/checkout-draft-storage";
 import type { CheckoutCart, CheckoutForm } from "../types";
 import type {
   CheckoutMode,
@@ -17,6 +30,10 @@ import type {
   CheckoutRecovery,
 } from "../types/checkout.types";
 import { isNigerianState } from "../validators/delivery-location.validator";
+
+// The tab's draft is written only when leaving checkout. It is read again on return.
+const subscribeToDraft = () => () => {};
+const noDraft = () => null;
 
 export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   const router = useRouter();
@@ -28,21 +45,14 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   }>();
   const [savedPurchase, setSavedPurchase] = useState<{
     items: CheckoutCart["items"];
+    purchaseId: CheckoutCart["purchaseId"];
     recovery?: CheckoutRecovery;
   }>();
   const [pending, start] = useTransition();
   const submissionKey = useRef<string | null>(null);
   const submitting = useRef(false);
-  const [form, setForm] = useState<CheckoutForm>({
-    customerName: "",
-    whatsappNumber: "",
-    email: "",
-    deliveryState: "",
-    deliveryCity: "",
-    customCity: "",
-    deliveryAddress: "",
-    orderNote: "",
-  });
+  const [editedForm, setForm] = useState<CheckoutForm>();
+  const draft = useSyncExternalStore(subscribeToDraft, readCheckoutDraftSnapshot, noDraft);
   const [quoteState, setQuoteState] = useState<{
     key: string;
     quote?: CheckoutQuote;
@@ -50,11 +60,20 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   }>();
   const [quoteVersion, retryQuote] = useState(0);
   const { items, purchaseId, hasInvalidLines } = cart;
+  const savedForm = mode === "online" ? readCheckoutDraft(draft, cart) : emptyCheckoutForm;
+  const form = editedForm ?? savedForm;
   const paymentIssue = payment?.items === items ? payment.issue : undefined;
-  const recovery = savedPurchase?.items === items ? savedPurchase.recovery : undefined;
-  const checkingRecovery = mode === "online" && items.length > 0 && savedPurchase?.items !== items;
+  const canCheckRecovery = mode === "online" && items.length > 0;
+  const hasCheckedPurchase =
+    savedPurchase?.items === items && savedPurchase.purchaseId === purchaseId;
+  const savedRecovery = canCheckRecovery && hasCheckedPurchase ? savedPurchase.recovery : undefined;
+  // A saved order can reserve the last unit. Keep the existing recovery for an unavailable cart.
+  const recovery =
+    savedRecovery?.action === "continue" || hasInvalidLines ? savedRecovery : undefined;
+  const checkingRecovery =
+    canCheckRecovery && !hasCheckedPurchase && (hasInvalidLines || savedForm !== emptyCheckoutForm);
   useEffect(() => {
-    if (mode !== "online" || !items.length) {
+    if (!canCheckRecovery) {
       return;
     }
     let current = true;
@@ -64,17 +83,18 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
       try {
         const recovery = await getPurchaseStatus(items, purchaseId);
         if (current && request === requestCount) {
-          setSavedPurchase({ items, recovery });
+          setSavedPurchase({ items, purchaseId, recovery });
         }
       } catch {
         console.error("[orders] checkout recovery lookup failed");
         if (current && request === requestCount) {
-          setSavedPurchase({ items });
+          setSavedPurchase({ items, purchaseId });
         }
       }
     };
     const restoreAfterBack = (event: PageTransitionEvent) => {
       if (event.persisted) {
+        setSavedPurchase(undefined);
         void loadRecovery();
       }
     };
@@ -84,11 +104,12 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
       current = false;
       window.removeEventListener("pageshow", restoreAfterBack);
     };
-  }, [items, mode, purchaseId]);
+  }, [canCheckRecovery, items, purchaseId]);
   const quoteKey = JSON.stringify([form.deliveryState, items, purchaseId, quoteVersion]);
   const shouldQuote =
     mode === "online" &&
     !recovery &&
+    !checkingRecovery &&
     !hasInvalidLines &&
     isNigerianState(form.deliveryState) &&
     items.length > 0;
@@ -125,9 +146,14 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   const quotePending = shouldQuote && quoteState?.key !== quoteKey;
 
   const update = (field: keyof CheckoutForm, value: string) =>
-    setForm((previous) => ({ ...previous, [field]: value }));
+    setForm((previous) => ({ ...(previous ?? form), [field]: value }));
   const updateState = (deliveryState: string) =>
-    setForm((previous) => ({ ...previous, deliveryState, deliveryCity: "", customCity: "" }));
+    setForm((previous) => ({
+      ...(previous ?? form),
+      deliveryState,
+      deliveryCity: "",
+      customCity: "",
+    }));
   const cities = isNigerianState(form.deliveryState)
     ? nigeriaLocations[form.deliveryState]
     : undefined;
@@ -135,7 +161,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
     event.preventDefault();
     if (
       submitting.current ||
-      recovery ||
+      hasInvalidLines ||
       paymentIssue?.paid ||
       mode === "paused" ||
       (mode === "online" && !quote)
@@ -188,6 +214,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
           cart.clearCart({ items, purchaseId });
         }
         if ("paymentUrl" in result && result.paymentUrl) {
+          saveCheckoutDraft({ items, purchaseId }, form);
           window.location.assign(result.paymentUrl);
           return;
         }

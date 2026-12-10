@@ -16,7 +16,7 @@ import { startOrResumePayment } from "../services/online-payment.service";
 import { createOnlineOrder, createOrder } from "../services/order.service";
 import { checkPreviousCheckout, getPreviousPurchase } from "../services/private-checkout.service";
 import type { CheckoutPaymentIssue } from "../types/checkout.types";
-import { canRestartOnlineOrder, canShopAgain } from "../utils/payment-policy";
+import { canRestartOnlineOrder, canResumeOnlineOrder, canShopAgain } from "../utils/payment-policy";
 
 function earlierPayment(order: { reference: string; status: OrderStatus }): {
   paymentIssue: CheckoutPaymentIssue;
@@ -27,6 +27,21 @@ function earlierPayment(order: { reference: string; status: OrderStatus }): {
       paid: order.status === "PAID" || order.status === "DELIVERED",
     },
   };
+}
+
+async function openCheckoutPayment(
+  order: { id: string; reference: string; confirmationToken: string },
+  browserHash: string,
+) {
+  const { id, reference, confirmationToken } = order;
+  await writeConfirmationCookie(confirmationToken);
+  try {
+    const paymentUrl = await startOrResumePayment(id, browserHash);
+    return { reference, paymentUrl };
+  } catch {
+    console.error("[orders] payment initialization failed");
+    return { reference, paymentUrl: null };
+  }
 }
 
 async function submitManualOrder(
@@ -91,6 +106,9 @@ export async function submitOrder(
   let result = await createOnlineOrder(cart, input, online);
   if ("saved" in result && result.saved && result.duplicate) {
     const previous = await checkPreviousCheckout(browserHash, result.saved.reference);
+    if (previous && canResumeOnlineOrder(previous, new Date())) {
+      return await openCheckoutPayment(previous, browserHash);
+    }
     if (!previous || !canRestartOnlineOrder(previous)) {
       return earlierPayment(previous ?? result.saved);
     }
@@ -107,13 +125,5 @@ export async function submitOrder(
     return earlierPayment(result.saved);
   }
 
-  const { id, reference, confirmationToken } = result.saved;
-  await writeConfirmationCookie(confirmationToken);
-  try {
-    const url = await startOrResumePayment(id, browserHash);
-    return { reference, paymentUrl: url };
-  } catch {
-    console.error("[orders] payment initialization failed");
-    return { reference, paymentUrl: null };
-  }
+  return await openCheckoutPayment(result.saved, browserHash);
 }

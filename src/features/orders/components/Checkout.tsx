@@ -1,19 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, use } from "react";
+import { Suspense, use, useState, useTransition } from "react";
 
 import { siteConfig } from "@/config/site";
 import { formatNairaFromMinor } from "@/shared/utils/format-naira";
 
-import { useCheckout } from "../hooks/useCheckout";
-import type { CheckoutCart, CheckoutForm } from "../types";
-import type { CheckoutEntry, CheckoutMode, CheckoutRecovery } from "../types/checkout.types";
+import { resumePrivatePayment } from "../actions/private-payment.action";
 import {
   CUSTOM_CITY_MAX_LENGTH,
   nigeriaStates,
   OTHER_CITY_VALUE,
 } from "../constants/nigeria-locations";
+import { useCheckout } from "../hooks/useCheckout";
+import type { CheckoutCart, CheckoutForm } from "../types";
+import type { CheckoutEntry, CheckoutMode, CheckoutRecovery } from "../types/checkout.types";
 import { OrderSummary } from "./OrderSummary";
 
 function orderStatusUrl(reference: string) {
@@ -34,7 +35,7 @@ export function PendingCheckoutStatusLink({ entry }: { entry: Promise<CheckoutEn
 }
 
 const recoveryLabels = {
-  continue: { title: "Continue your checkout", action: "Continue checkout" },
+  continue: { title: "Continue your payment", action: "Continue to Paystack" },
   check: { title: "Check your payment", action: "Check payment status" },
   view: { title: "Payment confirmed", action: "View order" },
 } satisfies Record<CheckoutRecovery["action"], { title: string; action: string }>;
@@ -46,21 +47,59 @@ function CheckoutRecoveryPanel({
   recovery: CheckoutRecovery;
   restoreCart?: () => void;
 }) {
+  const [error, setError] = useState("");
+  const [pending, start] = useTransition();
   const labels = recoveryLabels[recovery.action];
+
+  const resume = () => {
+    setError("");
+    start(async () => {
+      try {
+        const result = await resumePrivatePayment(recovery.reference);
+        if (result.paymentUrl) {
+          window.location.assign(result.paymentUrl);
+        } else {
+          setError(result.error ?? "We could not reopen Paystack. Please try again.");
+        }
+      } catch {
+        setError("We could not reopen Paystack. Please try again.");
+      }
+    });
+  };
+
   return (
     <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
       <h1 className="font-display text-5xl">{labels.title}</h1>
       <p className="mt-4 text-jp-text-secondary">
-        {restoreCart ? "Your order details are saved." : "Your items are still in your cart."}
+        {recovery.action === "continue" || restoreCart
+          ? "Your order details are saved."
+          : "Your items are still in your cart."}
       </p>
+      {recovery.action === "continue" ? (
+        <p className="mt-4">
+          Total <strong className="ml-2">{formatNairaFromMinor(recovery.totalMinor)}</strong>
+        </p>
+      ) : null}
       <div className="mt-6 flex flex-wrap items-center gap-5">
-        <Link href={orderStatusUrl(recovery.reference)} prefetch={false} className="btn-primary">
-          {labels.action}
-        </Link>
+        {recovery.action === "continue" ? (
+          <button type="button" className="btn-primary" onClick={resume} disabled={pending}>
+            {pending ? "Opening Paystack…" : labels.action}
+          </button>
+        ) : (
+          <Link href={orderStatusUrl(recovery.reference)} prefetch={false} className="btn-primary">
+            {labels.action}
+          </Link>
+        )}
         <Link href={siteConfig.routes.cart} onClick={restoreCart} className="text-sm underline">
           Return to cart
         </Link>
       </div>
+      {error ? (
+        <div className="mt-4 space-y-2 text-sm">
+          <p role="alert">{error}</p>
+          <OrderStatusLink reference={recovery.reference} />
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -86,6 +125,7 @@ function EmptyCheckout({ entry, cart }: { entry: Promise<CheckoutEntry>; cart: C
   const { recovery } = use(entry);
   return recovery ? (
     <CheckoutRecoveryPanel
+      key={recovery.reference}
       recovery={recovery}
       restoreCart={() => cart.restoreCart(recovery.purchase)}
     />
@@ -184,24 +224,32 @@ export function Checkout({
   const online = mode === "online";
   let submitLabel = "Place order";
   if (online) {
-    submitLabel = quote ? `Pay ${formatNairaFromMinor(quote.totalMinor)}` : "Pay";
+    if (paymentIssue && !paymentIssue.paid) {
+      submitLabel = "Try again";
+    } else {
+      submitLabel = quote ? `Pay ${formatNairaFromMinor(quote.totalMinor)}` : "Pay";
+    }
   }
   if (pending) {
     submitLabel = online ? "Starting payment…" : "Saving order…";
   }
   if (recovery) {
-    return <CheckoutRecoveryPanel recovery={recovery} />;
+    return <CheckoutRecoveryPanel key={recovery.reference} recovery={recovery} />;
   }
-  if (cart.resolutionState !== "idle" || (cart.hasInvalidLines && checkingRecovery)) {
+  if (cart.resolutionState !== "idle" || checkingRecovery) {
     const failed = cart.resolutionState === "error";
     return (
       <section className="mx-auto max-w-public-container px-public-gutter-mobile py-16 lg:px-public-gutter-desktop">
         <h1 className="font-display text-6xl">Checkout</h1>
-        <p className="mt-5 text-jp-text-secondary" role={failed ? "alert" : "status"}>
-          {failed
-            ? "Cart availability could not be checked. Try again before Checkout."
-            : "Checking current availability…"}
-        </p>
+        {failed ? (
+          <p className="mt-5 text-jp-text-secondary" role="alert">
+            Cart availability could not be checked. Try again before Checkout.
+          </p>
+        ) : (
+          <p className="mt-5 text-jp-text-secondary" role="status">
+            {checkingRecovery ? "Loading your checkout…" : "Checking current availability…"}
+          </p>
+        )}
         {failed ? (
           <button type="button" onClick={cart.refreshCart} className="mt-3 text-sm underline">
             Retry availability check
@@ -421,9 +469,9 @@ export function Checkout({
               <p role="alert">
                 {paymentIssue.paid
                   ? "This order is already paid."
-                  : "We couldn’t confirm payment for this order yet. Your cart is saved."}
+                  : "Paystack is still checking your last checkout session. Your cart is saved."}
               </p>
-              <OrderStatusLink reference={paymentIssue.reference} />
+              {paymentIssue.paid ? <OrderStatusLink reference={paymentIssue.reference} /> : null}
             </div>
           ) : null}
           {!paymentIssue?.paid ? (

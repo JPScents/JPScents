@@ -57,6 +57,8 @@ function toOnlineStatus(order: PublicOrderRecord, now: Date): OnlineOrderStatus 
     phase = "review";
   } else if (!issueOpen && (order.status === "PAID" || order.status === "DELIVERED")) {
     phase = "paid";
+  } else if (order.status === "AWAITING_PAYMENT" && now >= checkout.paymentCutoff) {
+    phase = "expired";
   }
   return {
     deliveryFeeMinor: checkout.deliveryFeeMinor,

@@ -46,6 +46,7 @@ type ResumableOrder = {
   onlineCheckout: {
     paymentCutoff: Date;
     initializeBy: Date;
+    captureClosesSession: boolean;
     attempts: Array<AttemptFacts & { retiredAt: Date | null; resumeBlocked: boolean }>;
   } | null;
 };
@@ -66,8 +67,9 @@ export function canResumeOnlineOrder(order: ResumableOrder, now: Date) {
   return Boolean(
     attempt &&
     !attempt.closedAt &&
-    !attempt.resumeBlocked &&
-    (attempt.publishedAt || now < checkout.initializeBy),
+    (attempt.publishedAt
+      ? checkout.captureClosesSession || !attempt.resumeBlocked
+      : !attempt.resumeBlocked && now < checkout.initializeBy),
   );
 }
 

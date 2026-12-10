@@ -199,6 +199,45 @@ describe("online admission boundary", () => {
     expect(mocks.startOrResumePayment).not.toHaveBeenCalled();
   });
 
+  it("reopens the same payable session while the provider status is unresolved", async () => {
+    const saved = {
+      id: "existing-order",
+      reference: "JP-ABCDEFG",
+      confirmationToken: "synthetic-confirmation",
+      status: "AWAITING_PAYMENT",
+    };
+    mocks.cookies.get.mockReturnValue({ value: "b".repeat(43) });
+    mocks.createOnlineOrder.mockResolvedValue({ duplicate: true, saved });
+    mocks.checkPreviousCheckout.mockResolvedValue({
+      ...saved,
+      onlineCheckout: {
+        paymentCutoff: new Date(Date.now() + 60_000),
+        captureClosesSession: true,
+        attempts: [
+          {
+            publishedAt: new Date(),
+            retiredAt: null,
+            closedAt: null,
+            resumeBlocked: true,
+            captures: [],
+            chargeSignals: [],
+          },
+        ],
+      },
+    });
+    const paymentUrl = "https://checkout.paystack.com/existing";
+    mocks.startOrResumePayment.mockResolvedValue(paymentUrl);
+
+    await expect(
+      submitOrder(lines, { ...buyer, email: "buyer@example.test" }, consent),
+    ).resolves.toEqual({ reference: saved.reference, paymentUrl });
+    expect(mocks.createOnlineOrder).toHaveBeenCalledOnce();
+    expect(mocks.startOrResumePayment).toHaveBeenCalledExactlyOnceWith(
+      saved.id,
+      expect.any(String),
+    );
+  });
+
   it("persists acknowledgement access and omits the private token from success", async () => {
     mocks.cookies.get.mockReturnValue({ value: "b".repeat(43) });
     mocks.createOnlineOrder.mockResolvedValue({

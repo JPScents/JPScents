@@ -44,13 +44,14 @@ function checkoutPurchase(order: SavedCheckout) {
 }
 
 function checkoutRecovery(order: SavedCheckout): CheckoutRecovery {
-  let action: CheckoutRecovery["action"] = "check";
+  const { reference, onlineCheckout } = order;
   if (canShopAgain(order)) {
-    action = "view";
-  } else if (canResumeOnlineOrder(order, new Date())) {
-    action = "continue";
+    return { reference, action: "view" };
   }
-  return { reference: order.reference, action };
+  if (onlineCheckout && canResumeOnlineOrder(order, new Date())) {
+    return { reference, action: "continue", totalMinor: onlineCheckout.totalMinor };
+  }
+  return { reference, action: "check" };
 }
 
 export async function getCheckoutRecovery(lines: OrderCartLine[], purchaseId?: string) {

@@ -43,7 +43,10 @@ export async function claimPaymentInitialization(
       return null;
     }
     if (attempt.publishedAt) {
-      return !attempt.resumeBlocked && attempt.hostedUrl ? { url: attempt.hostedUrl } : null;
+      // Reopening the same reference cannot collect another payment when Paystack closes it on capture.
+      return (checkout.captureClosesSession || !attempt.resumeBlocked) && attempt.hostedUrl
+        ? { url: attempt.hostedUrl }
+        : null;
     }
     if (
       checkout.mode !== enabledMode ||
