@@ -242,14 +242,18 @@ describe("order presentations", () => {
 
     await act(async () => {
       resolve({
-        recovery: { reference: "JP-ABCDEFG", action: "continue", purchase: { items: [] } },
+        recovery: {
+          reference: "JP-ABCDEFG",
+          action: "continue",
+          totalMinor: 145_000,
+          purchase: { items: [] },
+        },
       });
     });
     expect(screen.getByRole("button", { name: "Pay" })).toBeVisible();
     expect(name).toHaveValue("Ada");
     expect(screen.queryByRole("link", { name: "View order status" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check payment status" })).not.toBeInTheDocument();
-    expect(mocks.getPurchaseStatus).not.toHaveBeenCalled();
     expect(mocks.submitOrder).not.toHaveBeenCalled();
   });
 

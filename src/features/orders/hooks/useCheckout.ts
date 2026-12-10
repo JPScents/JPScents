@@ -45,6 +45,7 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   }>();
   const [savedPurchase, setSavedPurchase] = useState<{
     items: CheckoutCart["items"];
+    purchaseId: CheckoutCart["purchaseId"];
     recovery?: CheckoutRecovery;
   }>();
   const [pending, start] = useTransition();
@@ -59,16 +60,20 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
   }>();
   const [quoteVersion, retryQuote] = useState(0);
   const { items, purchaseId, hasInvalidLines } = cart;
-  const form =
-    editedForm ?? (mode === "online" ? readCheckoutDraft(draft, cart) : emptyCheckoutForm);
+  const savedForm = mode === "online" ? readCheckoutDraft(draft, cart) : emptyCheckoutForm;
+  const form = editedForm ?? savedForm;
   const paymentIssue = payment?.items === items ? payment.issue : undefined;
-  // The last unit may be unavailable because it is reserved by this browser's own order.
-  const needsRecovery = mode === "online" && hasInvalidLines && items.length > 0;
+  const canCheckRecovery = mode === "online" && items.length > 0;
+  const hasCheckedPurchase =
+    savedPurchase?.items === items && savedPurchase.purchaseId === purchaseId;
+  const savedRecovery = canCheckRecovery && hasCheckedPurchase ? savedPurchase.recovery : undefined;
+  // A saved order can reserve the last unit. Keep the existing recovery for an unavailable cart.
   const recovery =
-    needsRecovery && savedPurchase?.items === items ? savedPurchase.recovery : undefined;
-  const checkingRecovery = needsRecovery && savedPurchase?.items !== items;
+    savedRecovery?.action === "continue" || hasInvalidLines ? savedRecovery : undefined;
+  const checkingRecovery =
+    canCheckRecovery && !hasCheckedPurchase && (hasInvalidLines || savedForm !== emptyCheckoutForm);
   useEffect(() => {
-    if (!needsRecovery) {
+    if (!canCheckRecovery) {
       return;
     }
     let current = true;
@@ -78,17 +83,18 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
       try {
         const recovery = await getPurchaseStatus(items, purchaseId);
         if (current && request === requestCount) {
-          setSavedPurchase({ items, recovery });
+          setSavedPurchase({ items, purchaseId, recovery });
         }
       } catch {
         console.error("[orders] checkout recovery lookup failed");
         if (current && request === requestCount) {
-          setSavedPurchase({ items });
+          setSavedPurchase({ items, purchaseId });
         }
       }
     };
     const restoreAfterBack = (event: PageTransitionEvent) => {
       if (event.persisted) {
+        setSavedPurchase(undefined);
         void loadRecovery();
       }
     };
@@ -98,10 +104,12 @@ export function useCheckout(cart: CheckoutCart, mode: CheckoutMode) {
       current = false;
       window.removeEventListener("pageshow", restoreAfterBack);
     };
-  }, [items, needsRecovery, purchaseId]);
+  }, [canCheckRecovery, items, purchaseId]);
   const quoteKey = JSON.stringify([form.deliveryState, items, purchaseId, quoteVersion]);
   const shouldQuote =
     mode === "online" &&
+    !recovery &&
+    !checkingRecovery &&
     !hasInvalidLines &&
     isNigerianState(form.deliveryState) &&
     items.length > 0;

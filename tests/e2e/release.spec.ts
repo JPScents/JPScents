@@ -226,9 +226,6 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
       route.fulfill({ contentType: "text/html", body: "<h1>Synthetic Paystack checkout</h1>" }),
     );
     await recoveryTab.goto("/checkout");
-    const resume = recoveryTab.getByRole("link", { name: "Continue checkout" });
-    await expect(resume).toHaveAttribute("href", recoveryUrl);
-    await resume.click();
     await recoveryTab.getByRole("button", { name: "Continue to Paystack" }).click();
     await expect(recoveryTab).toHaveURL(`https://checkout.paystack.com/${attempt.reference}`);
     await expect(
@@ -279,11 +276,12 @@ test("guest reviews a mobile quote, recovers a lost response and sees verified p
   }
 });
 
-test("Back and Paystack Close preserve the cart and an unconfirmed expiry cannot start over", async ({
+test("Back and Paystack Close resume the same payment and preserve the cart through expiry", async ({
   page,
 }) => {
   const previous = await perfume("expired-checkout", 2, "Previous perfume");
   const current = await perfume("replacement-checkout", 1, "Current perfume");
+  await page.setViewportSize({ width: 390, height: 844 });
   const [variant] = previous.variants;
   await db.deliveryStateRate.upsert({
     where: { state: "Lagos" },
@@ -317,21 +315,27 @@ test("Back and Paystack Close preserve the cart and an unconfirmed expiry cannot
   });
   const attempt = await db.paymentAttempt.findFirstOrThrow({ where: { orderId: saved.id } });
   const hostedCheckout = page.url();
-  const payAgain = page.getByRole("button", { name: /^Pay / });
+  const resume = page.getByRole("button", { name: "Continue to Paystack" });
   await db.paymentAttempt.update({
     where: { id: attempt.id },
     data: { resumeBlocked: true },
   });
   await page.goBack();
-  await expect(page.getByLabel("Full name")).toHaveValue("Synthetic Guest");
-  await expect(page.getByLabel("Delivery address")).toHaveValue("1 Synthetic Street");
+  await expect(page.getByRole("heading", { name: "Continue your payment" })).toBeVisible();
+  await expect(page.getByText("₦1,400", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Full name")).toHaveCount(0);
+  await expect(page.getByLabel("Delivery address")).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem("jpscents.cart"))).toBe(submittedCart);
-  await payAgain.click();
+  await resume.focus();
+  await resume.press("Enter");
   await expect(page).toHaveURL(hostedCheckout);
   await page.getByRole("link", { name: "Close", exact: true }).click();
-  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("guest@example.test");
-  await expect(page.getByLabel("WhatsApp number")).toHaveValue("08031234567");
+  await expect(page.getByRole("heading", { name: "Continue your payment" })).toBeVisible();
+  await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Return to cart", exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("jpscents.cart"))).toBe(submittedCart);
+  await resume.click();
+  await expect(page).toHaveURL(hostedCheckout);
   expect(await db.perfumeVariant.findUniqueOrThrow({ where: { id: variant.id } })).toMatchObject({
     quantity: 1,
   });
@@ -355,9 +359,13 @@ test("Back and Paystack Close preserve the cart and an unconfirmed expiry cannot
     stockRestoredAt: expect.any(Date),
   });
 
-  await page.reload();
+  await page.getByRole("link", { name: "Close", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Checkout", exact: true })).toBeVisible();
+  await expect(resume).toHaveCount(0);
   await expect(page.locator('select[autocomplete="address-level1"]')).toHaveValue("Lagos");
+  await expect(page.getByLabel("Full name")).toHaveValue("Synthetic Guest");
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("guest@example.test");
+  await expect(page.getByLabel("WhatsApp number")).toHaveValue("08031234567");
   await expect(page.getByLabel("Delivery address")).toHaveValue("1 Synthetic Street");
   await page.getByRole("button", { name: /^Pay / }).click();
   await expect(page.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
